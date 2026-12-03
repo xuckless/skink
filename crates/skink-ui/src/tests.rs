@@ -4204,3 +4204,38 @@ fn hover_and_answers_show_rendered_markdown() {
     a.update_view("AI: x", md, false);
     check(&mut a);
 }
+
+#[test]
+fn problems_get_a_curly_underline_under_their_text() {
+    let d = disk_dir("curly");
+    let f = d.join("a.txt");
+    std::fs::write(&f, "good bad good\n").unwrap();
+    let mut a = app("");
+    a.open_path(&f);
+    let path = a.doc.canon.clone().unwrap();
+    let at = |col| skink_lsp::Position { line: 0, col };
+    let problem = skink_lsp::Diagnostic {
+        range: skink_lsp::Range {
+            start: at(5),
+            end: at(8),
+        },
+        severity: skink_lsp::Severity::Error,
+        message: "bad word".into(),
+        source: None,
+        code: None,
+    };
+    a.task_problems = crate::tasks::TaskProblems::Found {
+        by_path: [(path, vec![problem])].into(),
+        label: "t".into(),
+    };
+    let mut t = Terminal::new(TestBackend::new(60, 20)).unwrap();
+    t.draw(|f| a.render(f)).unwrap();
+    let buf = t.backend().buffer();
+    let row = a.areas.main.y;
+    let marked: String = (0..60)
+        .filter(|&x| buf[(x, row)].modifier.contains(crate::screen::CURLY))
+        .map(|x| buf[(x, row)].symbol())
+        .collect();
+    assert_eq!(marked, "bad");
+    let _ = std::fs::remove_dir_all(&d);
+}

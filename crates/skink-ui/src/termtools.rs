@@ -148,7 +148,7 @@ fn word_at(line: &str, col: usize) -> Option<&str> {
 
 impl App {
     /// The working folder of a terminal tab (for relative links).
-    fn pane_cwd(&self, p: &TermPane) -> PathBuf {
+    pub(crate) fn pane_cwd(&self, p: &TermPane) -> PathBuf {
         match (&p.purpose, &p.shell_cwd) {
             (crate::Purpose::Task(run), _) => run.task.cwd.clone(),
             (_, Some(start)) => crate::session::shell_cwd(p.term.process_id(), start),

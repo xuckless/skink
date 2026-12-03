@@ -63,6 +63,7 @@ pub use remote_session::notify_main as remote_notify_main;
 mod minitoml;
 pub mod packages;
 mod run;
+mod screen;
 mod session;
 mod settings_screen;
 mod settingsui;
@@ -369,6 +370,8 @@ pub struct App {
     exit: Exit,
     title: title::WindowTitle,
     press: events::MousePress,
+    /// What this frame shows beyond cells (links, cursor shape, progress).
+    extras: screen::Extras,
     start: start::Start,
     /// Which chords the terminal can send.
     keys_protocol: hints::KeyProtocol,
@@ -468,6 +471,7 @@ impl App {
             exit: Exit::Done,
             title: title::WindowTitle::default(),
             press: events::MousePress::None,
+            extras: screen::Extras::default(),
             start: start::Start::default(),
             keys_protocol: if cfg!(test) {
                 hints::KeyProtocol::Kitty
@@ -1818,7 +1822,12 @@ pub fn run(mut app: App, exit_after_first_frame: bool) -> io::Result<Exit> {
     app.start_update_check();
     app.load_scripts(skink_config::config_dir());
 
-    let mut terminal = ratatui::init();
+    // Raw mode, the alternate screen and the panic hook; drawing goes
+    // through `Screen`.
+    drop(ratatui::init());
+    let mut screen = screen::Screen::new(screen::Caps::of(doctor::terminal(&|k| {
+        std::env::var(k).ok()
+    })))?;
     let _ = execute!(
         io::stdout(),
         EnableMouseCapture,
@@ -1878,7 +1887,7 @@ pub fn run(mut app: App, exit_after_first_frame: bool) -> io::Result<Exit> {
     }
     let result = (|| {
         loop {
-            terminal.draw(|f| app.render(f))?;
+            screen.draw(&mut app)?;
             let _ = app.update_window_title(&mut io::stdout());
             if exit_after_first_frame || app.should_quit() {
                 return Ok(());
@@ -1931,6 +1940,7 @@ pub fn run(mut app: App, exit_after_first_frame: bool) -> io::Result<Exit> {
         DisableMouseCapture
     );
     title::pop(&mut io::stdout());
+    screen.close();
     ratatui::restore();
     if result.is_ok() {
         app.shutdown();

@@ -167,6 +167,14 @@ impl App {
         }
     }
 
+    /// A package is being installed.
+    pub(crate) fn installing(&self) -> bool {
+        self.pkgs
+            .work
+            .iter()
+            .any(|w| matches!(w, Work::Install { .. }))
+    }
+
     /// The first time a project opens: offer the packages it needs. Looks
     /// at file names only, on a worker, against the built-in package list.
     pub(crate) fn offer_project_kits(&mut self) {

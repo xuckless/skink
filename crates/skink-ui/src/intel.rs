@@ -190,7 +190,7 @@ fn is_word(c: char) -> bool {
 }
 
 /// LSP char range -> buffer char indices (clamped).
-fn char_range(b: &skink_core::Buffer, r: Range) -> (usize, usize) {
+pub(crate) fn char_range(b: &skink_core::Buffer, r: Range) -> (usize, usize) {
     let at = |p: Position| {
         let line = p.line.min(b.len_lines().saturating_sub(1));
         b.line_to_char(line) + p.col.min(b.line_len(line))

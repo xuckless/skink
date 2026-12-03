@@ -57,6 +57,12 @@ pub enum Terminal {
     Foot,
     VsCode,
     Windows,
+    /// GNOME Terminal and others on VTE.
+    Vte,
+    Konsole,
+    Apple,
+    /// The Linux console, or no escape codes at all.
+    Console,
     Other,
 }
 
@@ -71,12 +77,17 @@ const TERMINALS: &[(&str, &str, Terminal)] = &[
     ("TERM_PROGRAM", "vscode", Terminal::VsCode),
     ("TERM_PROGRAM", "wezterm", Terminal::WezTerm),
     ("TERM_PROGRAM", "ghostty", Terminal::Ghostty),
+    ("TERM_PROGRAM", "apple_terminal", Terminal::Apple),
     ("WT_SESSION", "", Terminal::Windows),
+    ("KONSOLE_VERSION", "", Terminal::Konsole),
+    ("VTE_VERSION", "", Terminal::Vte),
     ("ALACRITTY_WINDOW_ID", "", Terminal::Alacritty),
     ("TERM", "kitty", Terminal::Kitty),
     ("TERM", "ghostty", Terminal::Ghostty),
     ("TERM", "foot", Terminal::Foot),
     ("TERM", "alacritty", Terminal::Alacritty),
+    ("TERM", "linux", Terminal::Console),
+    ("TERM", "dumb", Terminal::Console),
 ];
 
 pub fn terminal(var: &dyn Fn(&str) -> Option<String>) -> Terminal {

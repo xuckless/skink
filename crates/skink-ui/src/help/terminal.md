@@ -36,3 +36,12 @@ Terminals, tasks and language servers get the project's environment:
 Skink finds the host through SKINK_HOST_URL and SKINK_HOST_TOKEN and hands language servers and agents to it; the status line says "EveryAI". The prompt box and agent panel then use EveryAI's models.
 
 See also: [Tasks](tasks) · [Skink as your $EDITOR](editor)
+
+## What Skink asks of your terminal
+
+Where your terminal can do it, Skink also draws:
+
+- wavy coloured underlines under errors, warnings and hints
+- real links: Markdown links, web addresses, and `file:line` in terminal tabs. Open them the way your terminal opens links. Most need Shift as well, because Skink uses the mouse.
+- a bar cursor where you type and a block elsewhere
+- progress in the tab or taskbar while a language server indexes, a package installs or AI works (Ghostty, WezTerm, Windows Terminal)

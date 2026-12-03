@@ -30,6 +30,8 @@ type Rgb = (u8, u8, u8);
 pub(crate) struct Diags {
     /// Worst severity per 0-based line.
     lines: HashMap<usize, Severity>,
+    /// Underlined stretches per line (char columns), the worst last.
+    marks: HashMap<usize, Vec<(usize, usize, Severity)>>,
     errors: usize,
     warnings: usize,
     /// The most severe diagnostic on the cursor line.
@@ -169,6 +171,7 @@ impl App {
             status,
         };
         self.crumb_hits.clear();
+        self.extras = crate::screen::Extras::default();
         self.refresh_preview(main.width, main.height);
 
         // Size and snapshot the active terminal first: its title feeds the
@@ -240,6 +243,7 @@ impl App {
         self.render_ai(frame, main, anchor);
         self.render_menu(frame);
         self.render_context(frame);
+        self.collect_extras(frame);
     }
 
     /// Lines with a match of the open find bar (small files only).
@@ -267,12 +271,35 @@ impl App {
         lines
     }
 
+    /// Where each line's diagnostics are, for the underlines.
+    fn diag_marks(
+        &self,
+        all: &[skink_lsp::Diagnostic],
+    ) -> HashMap<usize, Vec<(usize, usize, Severity)>> {
+        let buf = &self.doc.editor.buffer;
+        let mut out: HashMap<usize, Vec<_>> = HashMap::new();
+        for d in all {
+            let (a, b) = crate::intel::char_range(buf, d.range);
+            // A long range (a whole unused block) is marked on its first line.
+            let line = buf.char_to_line(a);
+            let start = a - buf.line_to_char(line);
+            let end = (b - buf.line_to_char(line)).min(buf.line_len(line));
+            let mark = (start, end.max(start + 1), d.severity);
+            out.entry(line).or_default().push(mark);
+        }
+        for marks in out.values_mut() {
+            marks.sort_by_key(|m| std::cmp::Reverse(m.2 as u8));
+        }
+        out
+    }
+
     pub(crate) fn diagnostics(&self) -> Diags {
         let Some(path) = &self.doc.canon else {
             return Diags::default();
         };
         let all = self.all_diags(path);
         let (lines, errors, warnings) = lsp::summarize(&all);
+        let marks = self.diag_marks(&all);
         let cur = self.doc.editor.cursor.line;
         let here = all
             .iter()
@@ -281,6 +308,7 @@ impl App {
             .map(|d| (d.severity, d.message.clone()));
         Diags {
             lines,
+            marks,
             errors,
             warnings,
             here,
@@ -698,6 +726,7 @@ impl App {
             None => Vec::new(),
         };
         let conflicts = self.doc.conflicts().to_vec();
+        let mut links = Vec::new();
         let ed = &self.doc.editor;
         let sel = ed
             .selection()
@@ -760,9 +789,11 @@ impl App {
             if is_cur {
                 num_style = num_style.add_modifier(Modifier::BOLD);
             }
+            let hl = syntax.get(i - first).map_or(&[][..], Vec::as_slice);
+            let marked = diags.marks.get(&i).map(|m| underlined(hl, m, &t));
             let ls = crate::text::LineStyle {
                 base: Style::new().fg(t.c(fg)).bg(t.c(row_bg)),
-                hl: syntax.get(i - first).map_or(&[], Vec::as_slice),
+                hl: marked.as_deref().unwrap_or(hl),
                 sel: range,
                 sel_style: Style::new().bg(t.c(t.bg_sel)),
                 sel_eol: range.is_some_and(|(_, e)| e > len),
@@ -797,6 +828,21 @@ impl App {
                 ]
             };
             row.extend(crate::text::spans_until(&text, rh, width, until, &ls));
+            if let Some(md) = self.markdown_preview() {
+                for l in md.links.iter().filter(|l| l.line == i) {
+                    let at = |col| {
+                        let x = crate::text::display_col(&text, col, tab);
+                        (area.x as usize + gutter + x.saturating_sub(rh)) as u16
+                    };
+                    let (x0, x1) = (at(l.start), at(l.end).min(area.right()));
+                    links.push(crate::screen::Link {
+                        y: area.y + r as u16,
+                        x0,
+                        x1,
+                        url: l.url.clone(),
+                    });
+                }
+            }
             // Inlay hints, right to left so earlier columns stay valid.
             let mut hints = inlays[i - first].clone();
             hints.retain(|h| vr.holds(h.0.min(len)));
@@ -904,6 +950,7 @@ impl App {
             }
             lines.push(Line::from(row));
         }
+        self.extras.links.extend(links);
         for (x, w, y, line, action) in buttons {
             self.add_conflict_button(x, w, y, line, action);
         }
@@ -1900,6 +1947,35 @@ fn place_cursor(frame: &mut Frame, x: u16, y: u16) {
     if x < a.right() && y < a.bottom() {
         frame.set_cursor_position(Position::new(x, y));
     }
+}
+
+/// `hl` (sorted, char columns) with the marked stretches underlined too.
+fn underlined(
+    hl: &[(usize, usize, Style)],
+    marks: &[(usize, usize, Severity)],
+    t: &crate::theme::Theme,
+) -> Vec<(usize, usize, Style)> {
+    let mut cuts: Vec<usize> = hl.iter().flat_map(|h| [h.0, h.1]).collect();
+    cuts.extend(marks.iter().flat_map(|m| [m.0, m.1]));
+    cuts.sort_unstable();
+    cuts.dedup();
+    cuts.windows(2)
+        .filter_map(|w| {
+            let (a, b) = (w[0], w[1]);
+            let holds = |s: usize, e: usize| s <= a && a < e;
+            let mark = marks.iter().rfind(|m| holds(m.0, m.1)).map(|m| {
+                Style::new()
+                    .add_modifier(crate::screen::CURLY)
+                    .underline_color(t.c(severity_color(t, m.2)))
+            });
+            let base = hl.iter().find(|h| holds(h.0, h.1)).map(|h| h.2);
+            let style = match (base, mark) {
+                (Some(b), Some(m)) => b.patch(m),
+                (one, other) => one.or(other)?,
+            };
+            Some((a, b, style))
+        })
+        .collect()
 }
 
 fn severity_color(t: &crate::theme::Theme, s: Severity) -> Rgb {
