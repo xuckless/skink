@@ -192,7 +192,7 @@ pub enum UpdatePolicy {
 pub enum AgentChoice {
     /// The first known agent found on PATH.
     Auto,
-    /// A known agent by name: "claude", "gemini", "opencode", "goose",
+    /// A known agent by name: "claude", "antigravity", "opencode", "pi", "goose",
     /// "codex", "antigravity".
     Named(String),
     /// A command line that speaks ACP on stdio (`["my-agent", "--acp"]`).

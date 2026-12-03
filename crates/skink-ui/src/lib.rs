@@ -68,6 +68,7 @@ mod screen;
 mod session;
 mod settings_screen;
 mod settingsui;
+pub mod setup;
 mod sidebar;
 mod softwrap;
 mod splits;

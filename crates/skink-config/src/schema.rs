@@ -193,7 +193,7 @@ pub static KEYS: &[Key] = &[
     Key {
         name: "ai.agent",
         kind: Kind::Agent,
-        about: "the ACP agent: a name (claude, gemini, ...) or a command list",
+        about: "the ACP agent: a name (claude, antigravity, opencode, pi, ...) or a command list",
     },
     Key {
         name: "ai.model",

@@ -78,4 +78,7 @@ if ($env:SKINK_NO_MODIFY_PATH -ne '1') {
     Write-Host 'skink: open a new terminal for other windows to see it'
 }
 Write-Host "skink: run  skink FILE  (or  skink .  for a folder). Ctrl-E then 'help' for the docs."
+if ("$env:VISUAL$env:EDITOR" -notmatch 'skink') {
+    Write-Host 'skink: to open Skink from git and with Ctrl-G in AI tools:  skink --setup  (it shows every change first)'
+}
 Write-Host 'skink: icons use a Nerd Font (Windows Terminal: install one, e.g. CaskaydiaCove Nerd Font); set SKINK_ICONS=ascii to turn them off.'

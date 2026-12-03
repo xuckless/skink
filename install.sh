@@ -40,6 +40,9 @@ die()  { printf '%b\n' "${R}error:${N} $*" >&2; exit 1; }
 
 MARK_BEGIN="# >>> skink >>>"
 MARK_END="# <<< skink <<<"
+# Written by `skink --setup editor`.
+EDIT_BEGIN="# >>> skink editor >>>"
+EDIT_END="# <<< skink editor <<<"
 
 rc_files() {
   # Files to edit: every startup file that exists for the shells people use,
@@ -62,11 +65,12 @@ rc_files() {
 
 if [ "$UNINSTALL" = 1 ]; then
   rm -f "$INSTALL_DIR/skink" && say "removed $INSTALL_DIR/skink"
-  for f in $(rc_files); do
+  for f in $(rc_files) "${ZDOTDIR:-$HOME}/.zshrc" "$HOME/.config/fish/conf.d/skink-editor.fish" "$HOME/.config/powershell/profile.ps1"; do
     [ -f "$f" ] || continue
-    if grep -qF "$MARK_BEGIN" "$f"; then
+    if grep -qF -e "$MARK_BEGIN" -e "$EDIT_BEGIN" "$f"; then
       tmp="$f.skink-tmp"
-      awk -v b="$MARK_BEGIN" -v e="$MARK_END" '$0==b{s=1;next} $0==e{s=0;next} !s' "$f" > "$tmp" && mv "$tmp" "$f"
+      awk -v b="$MARK_BEGIN" -v e="$MARK_END" -v b2="$EDIT_BEGIN" -v e2="$EDIT_END" \
+        '$0==b||$0==b2{s=1;next} $0==e||$0==e2{s=0;next} !s' "$f" > "$tmp" && cat "$tmp" > "$f" && rm -f "$tmp"
       say "cleaned $f"
     fi
   done
@@ -164,4 +168,8 @@ elif [ "$on_path" = 0 ]; then
 fi
 
 say "run:  skink FILE   (or  skink .  for a folder).  Press Ctrl-E then type 'help' for the docs."
+case "${VISUAL:-${EDITOR:-}}" in
+  *skink*) ;;
+  *) say "to open Skink from git and with Ctrl-G in AI tools:  skink --setup  (it shows every change first)" ;;
+esac
 say "icons use a Nerd Font in your terminal (Ghostty/Kitty/WezTerm have one built in); SKINK_ICONS=ascii turns them off."

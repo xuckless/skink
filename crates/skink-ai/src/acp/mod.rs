@@ -1,5 +1,5 @@
 //! Agent Client Protocol (ACP) client: Skink is the *client*, agents such as
-//! `claude-code-acp`, `gemini --experimental-acp`, `agy acp` or `goose acp`
+//! `claude-code-acp`, `agy acp`, `opencode acp` or `goose acp`
 //! are the servers, speaking newline-delimited JSON-RPC 2.0 over stdio.
 //!
 //! See `docs/ACP.md` for the supported subset and how a host launches agents.

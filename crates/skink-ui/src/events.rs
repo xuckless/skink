@@ -244,6 +244,9 @@ impl App {
         if self.popup_key(&spec) {
             return;
         }
+        if self.rebase_key(&spec) {
+            return;
+        }
         if self.preview_key(&spec) {
             return;
         }

@@ -4,6 +4,7 @@
 
 use crate::packages::Spec;
 use crate::picker::{Item, Picker, Target};
+use crate::setup::{self, Group};
 use crate::{App, Overlay, agents, hints::KeyProtocol, icons::IconSet};
 use std::path::Path;
 
@@ -25,6 +26,8 @@ pub enum Fix {
     /// A shell command, run in a terminal tab.
     Run(&'static str),
     Package(&'static str),
+    /// Changes to git's or the shell's settings, shown before they are made.
+    Setup(Group),
 }
 
 impl std::fmt::Display for Fix {
@@ -34,6 +37,12 @@ impl std::fmt::Display for Fix {
             Fix::Copy { file, text } => write!(f, "add to {file}: {text}"),
             Fix::Run(cmd) => write!(f, "run: {cmd}"),
             Fix::Package(p) => write!(f, "install the package {p} (skink --install {p})"),
+            Fix::Setup(Group::Git) => write!(f, "run: skink --setup git"),
+            Fix::Setup(Group::Editor) => write!(
+                f,
+                "run: skink --setup editor (this terminal only: {})",
+                setup::export_line()
+            ),
         }
     }
 }
@@ -184,6 +193,17 @@ pub struct Facts<'a> {
     pub languages: &'a [skink_lsp::Language],
     pub root: &'a Path,
     pub agents: Vec<&'static str>,
+    pub git: Git,
+    /// What `$VISUAL` or else `$EDITOR` starts.
+    pub editor: Option<String>,
+}
+
+/// Whether git opens Skink.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Git {
+    NotInstalled,
+    Other,
+    Skink,
 }
 
 pub fn checks(f: &Facts) -> Vec<Check> {
@@ -250,6 +270,27 @@ pub fn checks(f: &Facts) -> Vec<Check> {
             },
         ),
     ];
+    if f.git != Git::NotInstalled {
+        out.push(check(
+            "Git",
+            f.git == Git::Skink,
+            "commit messages and git difftool open Skink",
+            (
+                "commit messages or git difftool open something else",
+                Fix::Setup(Group::Git),
+            ),
+        ));
+    }
+    let editor = f.editor.as_deref().unwrap_or("nothing");
+    out.push(check(
+        "Default editor",
+        setup::is_skink(editor),
+        "Ctrl-G in AI tools, gh and crontab open Skink",
+        (
+            &format!("VISUAL / EDITOR start {editor}, not Skink"),
+            Fix::Setup(Group::Editor),
+        ),
+    ));
     for l in f.languages {
         let found = l
             .servers
@@ -309,6 +350,15 @@ fn facts<'a>(
             .filter(|k| agents::install_of(k) != agents::Install::NotFound)
             .map(|k| k.label)
             .collect(),
+        git: match setup::plan(Group::Git) {
+            _ if skink_lsp::find_in_path("git").is_none() => Git::NotInstalled,
+            Ok(c) if c.is_empty() => Git::Skink,
+            _ => Git::Other,
+        },
+        editor: ["VISUAL", "EDITOR"]
+            .into_iter()
+            .filter_map(env)
+            .find(|v| !v.trim().is_empty()),
     }
 }
 
@@ -345,8 +395,13 @@ impl App {
         checks(&facts(self.keys_protocol, self.icons, &langs, &root))
     }
 
-    /// `:setup [fix NAME]`
+    /// `:setup [fix NAME | apply GROUP [WHAT]]`
     pub(crate) fn setup_cmd(&mut self, args: &[&str]) {
+        if let ["apply", group, what @ ..] = args
+            && let Some(g) = Group::from_name(group)
+        {
+            return self.apply_setup(g, &what.join(" "));
+        }
         let all = self.setup_checks();
         let Some(("fix", name)) = args.split_first().map(|(a, rest)| (*a, rest.join(" "))) else {
             return self.open_setup(all);
@@ -365,6 +420,7 @@ impl App {
             }
             Fix::Run(cmd) => self.run_command(&format!("term {cmd}")),
             Fix::Package(p) => self.start_install(vec![Spec::Name(p.into())]),
+            Fix::Setup(g) => self.open_setup_plan(g),
         }
     }
 
@@ -389,6 +445,7 @@ impl App {
                     Fix::Copy { .. } => "copy",
                     Fix::Run(_) => "run",
                     Fix::Package(_) => "install",
+                    Fix::Setup(_) => "set up",
                 },
                 target: Target::Command(format!("setup fix {}", c.name)),
             })
@@ -445,6 +502,8 @@ mod tests {
             } else {
                 Vec::new()
             },
+            git: if good { Git::Skink } else { Git::Other },
+            editor: good.then(|| "skink".to_owned()),
         };
         for c in checks(&facts(true)) {
             assert_eq!((c.state, c.fix), (State::Good, Fix::None), "{}", c.name);
@@ -453,6 +512,8 @@ mod tests {
         assert!(bad.iter().all(|c| c.state == State::Missing));
         let fix = |name: &str| bad.iter().find(|c| c.name == name).unwrap().fix.clone();
         assert!(matches!(fix("Full colour"), Fix::Copy { file: TMUX, .. }));
+        assert_eq!(fix("Git"), Fix::Setup(Group::Git));
+        assert_eq!(fix("Default editor"), Fix::Setup(Group::Editor));
         assert_eq!(fix("Icon font"), Fix::Package("font-pack"));
     }
 }

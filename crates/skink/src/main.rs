@@ -11,6 +11,7 @@ const USAGE: &str = "usage: skink [--version] [--scratch|--project] [path[:line[
        skink ssh [user@]host[:port][:path] | NAME   (edit on another machine)
        skink --install NAME|owner/repo[/package][@tag]|DIR|. [-y]   (packages)
        skink --doctor                            (check this terminal and machine)
+       skink --setup [git|editor] [-y]           (make Skink the editor of git and other tools)
        skink --uninstall NAME | --list | --search TEXT | --update-packages
   path may be a file or a directory (several open as tabs; further
   directories join the file tree); no path inside a project restores
@@ -19,9 +20,8 @@ const USAGE: &str = "usage: skink [--version] [--scratch|--project] [path[:line[
   temp files) open lean: one buffer, Ctrl-Q done, :cq cancels (exit 1).
   --scratch forces that mode, --project the full editor.
   skink --diff A B   compare two files side by side (n/p next change,
-  < > copy a change across, Enter edits, s saves). As git's difftool:
-    git config diff.tool skink
-    git config difftool.skink.cmd 'skink --diff \"$LOCAL\" \"$REMOTE\"'";
+  < > copy a change across, Enter edits, s saves). skink --setup git
+  makes it git's difftool.";
 
 /// `skink --upgrade [--check] [--version X]`.
 fn upgrade(args: &[String]) -> ExitCode {
@@ -66,6 +66,9 @@ fn main() -> ExitCode {
     }
     if skink_ui::pkgcli::wants(&args) {
         return ExitCode::from(skink_ui::pkgcli::main(&args));
+    }
+    if args.first().is_some_and(|a| a == "--setup") {
+        return ExitCode::from(skink_ui::setup::main(&args[1..]));
     }
     if args.first().is_some_and(|a| a == "ssh") {
         let code = skink_ui::ssh::main(&args[1..]);

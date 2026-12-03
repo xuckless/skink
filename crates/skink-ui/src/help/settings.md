@@ -12,7 +12,12 @@
 
 ## Setup check
 
-`:setup` (or `skink --doctor` in a shell) checks full colour, the keyboard protocol, the icon font, the clipboard, language servers for this project and AI agents. In `:setup`, Enter on a line fixes it: it installs the package, runs the shown command in a terminal tab, or copies the lines for your config file.
+`:setup` (or `skink --doctor` in a shell) checks full colour, the keyboard protocol, the icon font, the clipboard, git, the default editor, language servers for this project and AI agents. In `:setup`, Enter on a line fixes it: it installs the package, runs the shown command in a terminal tab, or copies the lines for your config file.
+
+Git and the default editor show every change first, with what is there now; Esc changes nothing. From a shell: `skink --setup git`, `skink --setup editor` (add `-y` to skip the question).
+
+- **Git**: commit messages (`core.editor`) and `git difftool` open Skink.
+- **Default editor**: `VISUAL` and `EDITOR`, in a marked block at the end of your shell's start-up file (zsh, bash, fish, PowerShell; on Windows, your user variables). Ctrl-G in Claude Code, Codex, Antigravity, OpenCode and pi, `gh`, `crontab -e` and Ctrl-X Ctrl-E in a shell then open Skink. Open a new terminal afterwards.
 
 ## The settings screen
 

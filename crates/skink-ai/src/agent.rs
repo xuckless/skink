@@ -89,9 +89,12 @@ pub fn known_agents() -> Vec<KnownAgent> {
             "npx",
             &["-y", "@zed-industries/claude-code-acp"],
         ),
-        mk("Gemini CLI", "gemini", &["--experimental-acp"]),
         mk("Antigravity", "agy", &["acp"]),
+        mk("opencode", "opencode", &["acp"]),
+        mk("pi", "npx", &["-y", "pi-acp"]),
         mk("Goose", "goose", &["acp"]),
+        mk("Qwen Code", "qwen", &["--acp"]),
+        mk("Kimi Code", "kimi", &["acp"]),
         mk("Codex", "npx", &["-y", "@zed-industries/codex-acp"]),
     ]
 }

@@ -38,12 +38,13 @@ pub const KNOWN: &[KnownAgent] = &[
         needs: "Node.js (npx) or `npm i -g @zed-industries/claude-code-acp`; log in once with `claude`",
     },
     KnownAgent {
-        id: "gemini",
-        label: "Gemini CLI",
-        aliases: &["gemini-cli", "google-gemini"],
-        argv: &["gemini", "--experimental-acp"],
+        id: "antigravity",
+        label: "Antigravity",
+        // Antigravity CLI replaced the Gemini CLI.
+        aliases: &["agy", "antigravity-cli", "gemini", "gemini-cli"],
+        argv: &["agy", "acp"],
         npx: None,
-        needs: "`npm i -g @google/gemini-cli`",
+        needs: "Antigravity CLI's `agy` on PATH (antigravity.google)",
     },
     KnownAgent {
         id: "opencode",
@@ -62,12 +63,36 @@ pub const KNOWN: &[KnownAgent] = &[
         needs: "goose on PATH (block.github.io/goose)",
     },
     KnownAgent {
-        id: "antigravity",
-        label: "Antigravity",
-        aliases: &["agy"],
-        argv: &["agy", "acp"],
+        id: "pi",
+        label: "pi",
+        aliases: &["pi-acp", "pi-coding-agent"],
+        argv: &["pi-acp"],
+        npx: Some("pi-acp"),
+        needs: "pi (pi.dev) and Node.js (npx) or `npm i -g pi-acp`",
+    },
+    KnownAgent {
+        id: "qwen",
+        label: "Qwen Code",
+        aliases: &["qwen-code"],
+        argv: &["qwen", "--acp"],
         npx: None,
-        needs: "Antigravity's `agy` on PATH",
+        needs: "`npm i -g @qwen-code/qwen-code`",
+    },
+    KnownAgent {
+        id: "kimi",
+        label: "Kimi Code",
+        aliases: &["kimi-cli", "kimi-code"],
+        argv: &["kimi", "acp"],
+        npx: None,
+        needs: "`npm i -g @moonshot-ai/kimi-code`",
+    },
+    KnownAgent {
+        id: "kilo",
+        label: "Kilo",
+        aliases: &["kilo-code", "kilocode"],
+        argv: &["kilo", "acp"],
+        npx: None,
+        needs: "`npm i -g @kilocode/cli`",
     },
     KnownAgent {
         id: "codex",
@@ -190,7 +215,7 @@ pub fn resolve_agent(choice: &AgentChoice) -> Result<(String, AgentSpec), String
                 .find(|k| on_path(k.argv[0]))
                 .map(|k| (k.label.to_owned(), spec(k.argv)))
                 .ok_or_else(|| {
-                    "No ACP agent found on PATH. Install Claude Code, gemini, opencode or goose, \
+                    "No ACP agent found on PATH. Install Claude Code, Antigravity CLI, opencode, pi or goose, \
                      or set \"ai.agent\" in :settings (:agents lists them)"
                         .to_owned()
                 })
@@ -594,8 +619,10 @@ mod tests {
             ("claude code", "claude"),
             ("Claude_Code", "claude"),
             ("claudecode", "claude"),
-            ("gemini-cli", "gemini"),
-            ("Gemini CLI", "gemini"),
+            ("gemini-cli", "antigravity"),
+            ("Gemini CLI", "antigravity"),
+            ("pi", "pi"),
+            ("Qwen Code", "qwen"),
             ("agy", "antigravity"),
             ("codex-acp", "codex"),
         ] {

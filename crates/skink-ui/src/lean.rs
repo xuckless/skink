@@ -224,9 +224,9 @@ fn long_verb(w: &str) -> Option<&'static str> {
 /// The cursor line's verb span and the verb after it, if the line is a
 /// commit line (`pick 1a2b3c subject`).
 pub fn next_verb(line: &str) -> Option<((usize, usize), &'static str)> {
-    let (s, e) = word_spans(line).next()?;
+    let (s, e) = verb_span(line)?;
     let word: String = line.chars().skip(s).take(e - s).collect();
-    let cur = long_verb(&word)?;
+    let cur = long_verb(word.split_whitespace().next()?)?;
     let i = VERBS.iter().position(|v| *v == cur)?;
     Some(((s, e), VERBS[(i + 1) % VERBS.len()]))
 }
@@ -236,12 +236,21 @@ pub fn parse_verb(w: &str) -> Option<&'static str> {
     long_verb(w)
 }
 
-/// The span to replace on a commit line with any verb (`:rebase VERB`).
+/// The span to replace on a commit line with any verb (`:rebase VERB`), with
+/// the flag only `fixup` takes (`fixup -C 1a2b3c`).
 pub fn verb_span(line: &str) -> Option<(usize, usize)> {
-    let (s, e) = word_spans(line).next()?;
-    let word: String = line.chars().skip(s).take(e - s).collect();
-    long_verb(&word).map(|_| (s, e))
+    let mut words = word_spans(line);
+    let text = |(s, e): (usize, usize)| line.chars().skip(s).take(e - s).collect::<String>();
+    let (s, e) = words.next()?;
+    long_verb(&text((s, e)))?;
+    match words.next() {
+        Some(flag) if matches!(text(flag).as_str(), "-C" | "-c") => Some((s, flag.1)),
+        _ => Some((s, e)),
+    }
 }
+
+/// The keys that set the verb under the cursor.
+const VERB_KEYS: [char; 6] = ['p', 'r', 'e', 's', 'f', 'd'];
 
 // ---- the app side ----------------------------------------------------------
 
@@ -304,8 +313,12 @@ impl App {
                 .path()
                 .and_then(|p| p.extension())
                 .map(|e| e.to_string_lossy().to_lowercase());
-            if matches!(ext.as_deref(), None | Some("md" | "markdown")) && self.settings.syntax {
-                self.doc.force_syntax(skink_syntax::Lang::Markdown);
+            // Prompts and notes are prose: wrapped, and read as Markdown.
+            if matches!(ext.as_deref(), None | Some("md" | "markdown" | "txt")) {
+                self.doc.wrap = crate::doc::WrapPref::On;
+                if self.settings.syntax {
+                    self.doc.force_syntax(skink_syntax::Lang::Markdown);
+                }
             }
             // Jot below what is there (a prompt being drafted, a note).
             self.doc.editor.goto(Some(usize::MAX), Some(usize::MAX));
@@ -478,7 +491,7 @@ impl App {
             }
         }
         if l.kind == LeanKind::RebaseTodo {
-            s.push_str(" \u{b7} Alt-Shift-K next verb, Alt-Up/Down reorder");
+            s.push_str(" \u{b7} p r e s f d on the first word, Alt-Up/Down reorder");
         }
         Some(s)
     }
@@ -496,6 +509,36 @@ impl App {
                     _ => "Alt-Shift-K cycles rebase verbs in git-rebase-todo".into(),
                 })
             }
+        }
+    }
+
+    /// p / r / e / s / f / d with the cursor on a commit line's verb. Anywhere
+    /// else (the subject, a new line) they type.
+    pub(crate) fn rebase_key(&mut self, key: &skink_config::KeySpec) -> bool {
+        let skink_config::Key::Char(c) = key.key else {
+            return false;
+        };
+        let ed = &self.doc.editor;
+        let rebase = self.live_lean().map(|l| l.kind) == Some(LeanKind::RebaseTodo);
+        if !rebase
+            || key.ctrl
+            || key.alt
+            || !VERB_KEYS.contains(&c)
+            || ed.selection().is_some()
+            || ed.cursor_count() > 1
+        {
+            return false;
+        }
+        let at = ed.cursor;
+        match (
+            verb_span(&ed.buffer.line_text(at.line)),
+            parse_verb(&c.to_string()),
+        ) {
+            (Some(span), Some(verb)) if at.col < span.1 => {
+                self.set_rebase_verb(at.line, span, verb);
+                true
+            }
+            _ => false,
         }
     }
 

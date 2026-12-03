@@ -44,13 +44,11 @@ Comments are kept in `.git/skink-review/` (never in the work tree), per reposito
 
 `skink --diff A B` (or `:diff OTHER` from a file) shows two files side by side. n / p next / previous change, `>` copies the change under the cursor to the right file, `<` to the left one, Enter opens the right file at that line to edit (o the left one), s saves both, r re-reads them. Copies are unsaved edits in the file's tab (Ctrl-Z there undoes one); edits made in those tabs show when you come back.
 
-As git's difftool:
+`skink --setup git` (or `:setup`) makes Skink the editor and difftool of git; then `git difftool` works.
 
-```sh
-git config --global diff.tool skink
-git config --global difftool.skink.cmd 'skink --diff "$LOCAL" "$REMOTE"'
-git difftool
-```
+## Rebase lists
+
+In a `git rebase -i` list, with the cursor on a line's first word, one key sets it: p pick, r reword, e edit, s squash, f fixup, d drop. Alt-Shift-K steps through them, Alt-Up / Alt-Down move the line. Anywhere else you type as usual.
 
 Folders (`git difftool --dir-diff`) are not supported yet.
 

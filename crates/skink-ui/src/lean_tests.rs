@@ -193,3 +193,61 @@ fn nested_skink_hands_its_file_to_the_parent_and_waits_for_the_tab() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn rebase_verbs_take_one_key_on_the_first_word_only() {
+    let todo = lean::Lean {
+        kind: lean::LeanKind::RebaseTodo,
+        why: lean::Why::GitFile,
+    };
+    // (line, cursor column, keys, result)
+    for (line, col, keys, want) in [
+        ("pick 1a2b3c one", 0, "s", "squash 1a2b3c one"),
+        ("pick 1a2b3c one", 2, "dfp", "pick 1a2b3c one"),
+        ("p 1a2b3c one", 0, "r", "reword 1a2b3c one"),
+        ("fixup -C 1a2b3c one", 0, "p", "pick 1a2b3c one"),
+        // Past the verb, or on a line that is not a commit: text.
+        ("pick 1a2b3c one", 4, "s", "picks 1a2b3c one"),
+        ("pick 1a2b3c one", 15, "d", "pick 1a2b3c oned"),
+        ("", 0, "exec", "exec"),
+        ("# note", 0, "e", "e# note"),
+    ] {
+        let mut a = app(line);
+        a.set_launch(lean::LaunchMode::Lean(todo.clone()));
+        a.doc.editor.goto(Some(1), Some(col + 1));
+        type_str(&mut a, keys);
+        assert_eq!(a.doc.editor.buffer.line_text(0), want, "{line:?} {keys}");
+    }
+    // An ordinary file that looks like one is not touched.
+    let mut a = app("pick 1a2b3c one");
+    type_str(&mut a, "s");
+    assert_eq!(a.doc.editor.buffer.line_text(0), "spick 1a2b3c one");
+}
+
+#[test]
+fn prompts_wrap_and_other_lone_files_do_not() {
+    let dir = temp_dir("wrap");
+    for (name, want) in [
+        ("prompt.md", true),
+        ("prompt.txt", true),
+        ("bash-fc.x1", false),
+        ("note", true),
+        ("job.yaml", false),
+    ] {
+        let path = dir.join(name);
+        std::fs::write(&path, "word ".repeat(60)).unwrap();
+        let mut a = App::new(
+            Editor::new(Buffer::open(&path).unwrap()),
+            Keymap::defaults(),
+            Backend::Local,
+        );
+        a.set_launch(lean::LaunchMode::Lean(lean::Lean {
+            kind: lean::LeanKind::Scratch,
+            why: lean::Why::NoProject,
+        }));
+        screen(&mut a, 40, 20);
+        let wrapped = a.doc.editor.wrap() != skink_core::Wrap::Off;
+        assert_eq!(wrapped, want, "{name}");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
