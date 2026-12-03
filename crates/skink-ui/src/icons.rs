@@ -199,7 +199,8 @@ mod tests {
 
     #[test]
     fn auto_picks_nerd_only_where_the_glyphs_show() {
-        let cases: &[(&[(&str, &str)], bool, IconSet)] = &[
+        type Env = &'static [(&'static str, &'static str)];
+        let cases: &[(Env, bool, IconSet)] = &[
             (&[("TERM", "xterm-256color")], false, IconSet::Unicode),
             (&[("TERM", "xterm-kitty")], false, IconSet::Nerd),
             (

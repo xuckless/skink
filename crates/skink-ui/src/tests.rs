@@ -4043,6 +4043,9 @@ fn several_tabs_close_at_once_and_come_back() {
         "reopened tabs stay right of pinned ones"
     );
     a.run_chain("CloseOthers");
+    assert_eq!(tab_names(&a), ["c.txt", "b.txt"], "pinned tabs stay");
+    a.switch_to(0);
+    a.run_chain("CloseOthers");
     assert_eq!(tab_names(&a), ["c.txt"]);
     a.run_chain("PinTab");
     assert_eq!(a.doc.pin, crate::tabs::Pin::Unpinned);
