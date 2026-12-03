@@ -226,6 +226,31 @@ pub(crate) fn write_post(
     w.flush()
 }
 
+/// `POST` JSON to a server on this machine; its answer, up to `max` bytes
+/// and within `total`.
+pub fn post_json(
+    url: &str,
+    body: &serde_json::Value,
+    total: Duration,
+    max: usize,
+) -> Result<Vec<u8>> {
+    let url = Url::parse(url)?;
+    let stream = url.connect(total)?;
+    let mut r = io::BufReader::new(TimedStream::new(stream, total, Some(total)));
+    let headers = [("Content-Type", "application/json")];
+    write_post(r.get_mut(), &url, &headers, &serde_json::to_vec(body)?)?;
+    let head = read_head(&mut r)?;
+    let mut reader = BodyReader::new(r, &head)?;
+    let raw = read_all_limited(&mut reader, max)?;
+    match head.status {
+        200..300 => Ok(raw),
+        status => Err(Error::Http {
+            status,
+            message: String::from_utf8_lossy(&raw).chars().take(200).collect(),
+        }),
+    }
+}
+
 // ------------------------------------------------------------ response
 
 /// Status line and headers (names lowercased).

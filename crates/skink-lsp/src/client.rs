@@ -926,6 +926,19 @@ impl LspClient {
         })
     }
 
+    pub fn inline_completions(
+        &self,
+        path: &Path,
+        pos: Position,
+    ) -> Result<Pending<Vec<InlineCompletion>>> {
+        let (uri, mut params) = self.pos_params(path, pos)?;
+        // Automatic, while typing.
+        params["context"] = json!({"triggerKind": 2});
+        self.request_with("textDocument/inlineCompletion", params, move |v, sh| {
+            sh.with_resolver(|r| wire::inline_completions(r, &uri, v))
+        })
+    }
+
     pub fn semantic_tokens(&self, path: &Path) -> Result<Pending<Vec<SemanticToken>>> {
         let (uri, td) = self.doc_params(path)?;
         let legend = wire::Legend::of(self.capabilities());
@@ -1086,6 +1099,7 @@ pub(crate) fn client_capabilities() -> Value {
             },
             "inlayHint": {},
             "documentHighlight": {},
+            "inlineCompletion": {},
             "colorProvider": {},
             "semanticTokens": {
                 "requests": {"range": false, "full": true},

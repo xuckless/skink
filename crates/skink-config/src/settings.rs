@@ -143,6 +143,9 @@ pub const DEFAULT_SETTINGS: &str = r#"{
     "editorconfig": true,
     // Pictures in previews: "auto", "kitty", "iterm", "sixel", "blocks" or "off".
     "images": "auto",
+    // Suggestions ahead of the cursor: "off", "lsp" (a language server that has
+    // them) or a llama.cpp server on this machine ("http://127.0.0.1:8012").
+    "ghosttext": "off",
     "updates": "notify",
     "ai.agent": "auto",
     "ai.model": "default",
@@ -351,6 +354,7 @@ pub struct Settings {
     pub menubar: bool,
     /// A bottom row with the most useful keys for what has the focus.
     pub hints: bool,
+    pub ghost_text: String,
     pub color_swatches: bool,
     pub occurrences: bool,
     pub semantic_tokens: bool,
@@ -525,6 +529,7 @@ impl Default for Settings {
             sticky_scroll: true,
             menubar: false,
             hints: true,
+            ghost_text: "off".into(),
             color_swatches: true,
             occurrences: true,
             semantic_tokens: true,
@@ -761,6 +766,15 @@ impl Settings {
                 }
                 ("images", _) => errs.push(
                     "images must be \"auto\", \"kitty\", \"iterm\", \"sixel\", \"blocks\" or \"off\""
+                        .into(),
+                ),
+                ("ghosttext", Value::String(x))
+                    if ["off", "lsp"].contains(&x.as_str()) || x.starts_with("http://") =>
+                {
+                    s.ghost_text = x.clone()
+                }
+                ("ghosttext", _) => errs.push(
+                    "ghosttext must be \"off\", \"lsp\" or a local address like \"http://127.0.0.1:8012\""
                         .into(),
                 ),
                 ("hints", Value::Bool(b)) => s.hints = *b,

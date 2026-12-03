@@ -1409,3 +1409,30 @@ fn diagnostic_tags_and_token_refreshes_arrive() {
     );
     assert!(matches!(h.recv_event(), LspEvent::Refresh { .. }));
 }
+
+#[test]
+fn inline_completions_come_as_a_list_or_an_object() {
+    let path = file("inline.rs");
+    let items = json!([
+        {"insertText": "bc", "range": rng(0, 3, 0, 3)},
+        {"insertText": {"kind": "snippet", "value": "$1"}},
+        {"insertText": "x"},
+    ]);
+    for answer in [items.clone(), json!({ "items": items })] {
+        let h = harness(json!({}), move |c, m| {
+            if method(m) == "textDocument/inlineCompletion" {
+                c.reply(&m["id"], answer.clone());
+            }
+            Flow::Continue
+        });
+        h.client.did_open(&path, "rust", "a😀b").unwrap();
+        let found = h.client.inline_completions(&path, p(0, 2)).unwrap();
+        let found = found.wait(T).unwrap();
+        let sent = h.wait_method("textDocument/inlineCompletion");
+        assert_eq!(sent["params"]["position"]["character"], 3);
+        assert_eq!(sent["params"]["context"]["triggerKind"], 2);
+        let want = [("bc", Some(Range::new(p(0, 2), p(0, 2)))), ("x", None)];
+        let got: Vec<_> = found.iter().map(|c| (c.text.as_str(), c.range)).collect();
+        assert_eq!(got, want);
+    }
+}

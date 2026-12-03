@@ -28,6 +28,7 @@ mod docks;
 pub mod doctor;
 mod events;
 mod folding;
+mod ghost;
 mod git;
 mod gitlog;
 mod gitui;
@@ -383,6 +384,8 @@ pub struct App {
     /// A cell in pixels.
     cell_px: (u16, u16),
     occurrences: marks::Occurrences,
+    ghost: ghost::Ghost,
+    model: ghost::Model,
     pictures: screen::Pictures,
     start: start::Start,
     /// Which chords the terminal can send.
@@ -457,7 +460,8 @@ impl App {
             lang_settings: Vec::new(),
             cfg: settingsui::ConfigState::default(),
             config_dir: skink_config::config_dir(),
-            state_dir: skink_config::state_dir(),
+            // Tests never write to the user's state.
+            state_dir: skink_config::state_dir().filter(|_| !cfg!(test)),
             esc_tail: input::EscTail::Idle,
             backup_owner: disk::BackupOwner::Unclaimed,
             restored: Vec::new(),
@@ -487,6 +491,8 @@ impl App {
             caps: screen::Caps::of(doctor::Terminal::Other),
             cell_px: screen::CELL_PX,
             occurrences: marks::Occurrences::Off,
+            ghost: ghost::Ghost::Unseen,
+            model: ghost::Model::Ready,
             pictures: screen::Pictures::default(),
             start: start::Start::default(),
             keys_protocol: if cfg!(test) {
@@ -1691,6 +1697,7 @@ impl App {
         self.poll_project_env();
         self.update_bulb();
         self.update_marks();
+        self.update_ghost();
         self.resolve_selected_completion();
         self.poll_ai();
         self.poll_git();

@@ -211,6 +211,11 @@ pub static KEYS: &[Key] = &[
         about: "saved skink ssh targets: {\"pi\": {\"host\": \"pi@10.0.0.5\", \"path\": \"~/app\", \"forwards\": [\"3000\"]}}",
     },
     Key {
+        name: "ghosttext",
+        kind: Kind::Str,
+        about: "suggestions ahead of the cursor: off, lsp, or a local llama.cpp server (http://127.0.0.1:8012)",
+    },
+    Key {
         name: "ai.agent",
         kind: Kind::Agent,
         about: "the ACP agent: a name (claude, antigravity, opencode, pi, ...) or a command list",
@@ -256,6 +261,7 @@ pub fn group_of(key: &str) -> &'static str {
             "Terminal and remote"
         }
         "restoresession" | "updates" => "Sessions and updates",
+        "ghosttext" => "AI",
         k if k.starts_with("ai.") => "AI",
         k if k.starts_with("lsp.") => "Language servers",
         _ => "Other",
@@ -611,7 +617,7 @@ mod tests {
                 Kind::Bool => vec![json!(true), json!(false)],
                 Kind::Int { min, max } => vec![json!(min), json!(max)],
                 Kind::Enum(v) => v.iter().map(|x| json!(x)).collect(),
-                Kind::Str => vec![json!("x-model")],
+                Kind::Str => vec![json!("x-model"), json!("http://127.0.0.1:1")],
                 Kind::Columns => vec![json!([80])],
                 Kind::Agent => vec![json!("gemini")],
                 Kind::Lsp => vec![json!("my-ls")],

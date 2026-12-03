@@ -124,6 +124,10 @@ pub trait LspProvider: Send + Sync {
     fn document_highlights(&self, _path: &Path, _pos: Position) -> Result<Vec<Highlight>> {
         Err(LspError::Unsupported("document highlights"))
     }
+    /// Suggestions for what comes at `pos`.
+    fn inline_completions(&self, _path: &Path, _pos: Position) -> Result<Vec<InlineCompletion>> {
+        Err(LspError::Unsupported("inline completion"))
+    }
     fn semantic_tokens(&self, _path: &Path) -> Result<Vec<SemanticToken>> {
         Err(LspError::Unsupported("semantic tokens"))
     }
@@ -509,6 +513,12 @@ impl LspProvider for LocalLsp {
     fn document_highlights(&self, path: &Path, pos: Position) -> Result<Vec<Highlight>> {
         self.offered(path, "documentHighlightProvider", |c| {
             c.document_highlights(path, pos)
+        })
+    }
+
+    fn inline_completions(&self, path: &Path, pos: Position) -> Result<Vec<InlineCompletion>> {
+        self.offered(path, "inlineCompletionProvider", |c| {
+            c.inline_completions(path, pos)
         })
     }
 

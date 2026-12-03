@@ -649,7 +649,9 @@ impl App {
         let ed = &self.doc.editor;
         let tab = ed.tab_width;
         let labels = self.inline_labels(ed.cursor.line);
-        let before = labels.iter().filter(|l| l.0 <= ed.cursor.col);
+        let before = labels
+            .iter()
+            .filter(|l| l.0 <= ed.cursor.col && l.3 == inline::Side::Before);
         let cursor_x =
             crate::text::display_col(&ed.buffer.line_text(ed.cursor.line), ed.cursor.col, tab)
                 + before.map(|l| l.1.width()).sum::<usize>();
@@ -975,7 +977,8 @@ impl App {
         // Screen (row, column) of a buffer position: its row, below the
         // sticky headers, and its cell in that row.
         let ed = &self.doc.editor;
-        let place = |line: usize, col: usize| -> Option<(usize, usize)> {
+        type Shift = fn(&[Inline], usize) -> usize;
+        let place = |line: usize, col: usize, shift: Shift| -> Option<(usize, usize)> {
             let r = vrows
                 .iter()
                 .position(|v| v.line == line && v.holds(col))
@@ -987,14 +990,14 @@ impl App {
                 hscroll
             };
             let x = crate::text::display_col(&text, col, tab);
-            let added = inline::shift(row_inlines.get(r)?, col);
+            let added = shift(row_inlines.get(r)?, col);
             Some((r, x.checked_sub(x0)? + added + gutter))
         };
 
         // Extra cursors: their selections, then a block at each head.
         let cell = |idx: usize| -> Option<(u16, u16)> {
             let c = ed.cursor_at(idx);
-            let (row, col) = place(c.line, c.col)?;
+            let (row, col) = place(c.line, c.col, inline::shift)?;
             (row < area.height as usize && col < area.width as usize)
                 .then(|| (area.x + col as u16, area.y + row as u16))
         };
@@ -1063,7 +1066,7 @@ impl App {
         }
 
         // Off screen to the left or right: no cursor drawn.
-        let (row, col) = place(ed.cursor.line, ed.cursor.col)?;
+        let (row, col) = place(ed.cursor.line, ed.cursor.col, inline::cursor_shift)?;
         if row >= area.height as usize || col < gutter || col >= area.width as usize {
             return None;
         }

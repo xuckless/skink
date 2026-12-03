@@ -15,11 +15,35 @@ pub struct Inline {
     pub x: usize,
     pub label: String,
     pub fg: Rgb,
+    pub side: Side,
+}
+
+/// Where the cursor stands at an insert's own column.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Side {
+    /// On the character after it.
+    Before,
+    /// On its first cell: ghost text, which is yet to be typed.
+    Ghost,
+}
+
+impl Inline {
+    pub fn is_ghost(&self) -> bool {
+        self.side == Side::Ghost
+    }
 }
 
 /// Cells added before char `col` of the row.
 pub fn shift(items: &[Inline], col: usize) -> usize {
     let before = items.iter().take_while(|i| i.col <= col);
+    before.map(|i| i.label.width()).sum()
+}
+
+/// [`shift`] of the cursor itself.
+pub fn cursor_shift(items: &[Inline], col: usize) -> usize {
+    let before = items
+        .iter()
+        .filter(|i| i.col <= col && !(i.is_ghost() && i.col == col));
     before.map(|i| i.label.width()).sum()
 }
 
@@ -48,14 +72,21 @@ pub fn hit(items: &[Inline], x: usize) -> Hit {
 
 impl App {
     /// What is inserted into `line`, in order: (char column, label, colour).
-    pub(crate) fn inline_labels(&self, line: usize) -> Vec<(usize, String, Rgb)> {
+    pub(crate) fn inline_labels(&self, line: usize) -> Vec<(usize, String, Rgb, Side)> {
         let t = &self.theme;
         let swatches = self.swatches(line).into_iter();
         let mut out: Vec<_> = swatches
-            .map(|(col, rgb)| (col, "\u{25a0} ".to_owned(), rgb))
+            .map(|(col, rgb)| (col, "\u{25a0} ".to_owned(), rgb, Side::Before))
             .collect();
         let hints = self.inlays_on(line).into_iter();
-        out.extend(hints.map(|(col, label)| (col, label, t.comment)));
+        out.extend(hints.map(|(col, label)| (col, label, t.comment, Side::Before)));
+        let ed = &self.doc.editor;
+        if line == ed.cursor.line
+            && let Some(text) = self.ghost_text()
+        {
+            let shown = text.replace('\t', &" ".repeat(ed.tab_width));
+            out.push((ed.cursor.col, shown, t.comment, Side::Ghost));
+        }
         out.sort_by_key(|i| i.0);
         out
     }
@@ -77,11 +108,17 @@ impl App {
         };
         labels
             .into_iter()
-            .filter_map(|(col, label, fg)| {
+            .filter_map(|(col, label, fg, side)| {
                 let col = col.min(len);
                 let x = x_of(col).checked_sub(x0).filter(|_| r.holds(col))?;
                 room = room.checked_sub(label.width())?;
-                Some(Inline { col, x, label, fg })
+                Some(Inline {
+                    col,
+                    x,
+                    label,
+                    fg,
+                    side,
+                })
             })
             .collect()
     }
@@ -99,6 +136,7 @@ mod tests {
             x: col,
             label: "\u{25a0} ".into(),
             fg: (0, 0, 0),
+            side: Side::Before,
         };
         let items = [item(3), item(8)];
         for (col, cell) in [(0, 0), (2, 2), (3, 5), (7, 9), (8, 12), (11, 15)] {

@@ -7,8 +7,9 @@
 use skink_core::Backend;
 use skink_lsp::{
     CodeAction, ColorAt, CompletionItem, Diagnostic, DocumentSymbol, FormattingOptions, GotoKind,
-    Highlight, Hover, InlayHint, Location, LspEvent, LspProvider, Position, Range, SemanticToken,
-    ServerCommand, Severity, SignatureHelp, SymbolInfo, TextEdit, WorkspaceEdit,
+    Highlight, Hover, InlayHint, InlineCompletion, Location, LspEvent, LspProvider, Position,
+    Range, SemanticToken, ServerCommand, Severity, SignatureHelp, SymbolInfo, TextEdit,
+    WorkspaceEdit,
 };
 use std::{
     path::{Path, PathBuf},
@@ -40,6 +41,8 @@ pub enum Ask {
     Folding,
     /// Uses of the symbol there.
     Highlights(Position),
+    /// Ghost text there.
+    Inline(Position),
     Tokens,
     Colors,
     /// Documentation for a completion item that left it out.
@@ -67,6 +70,7 @@ pub enum Answer {
     Inlay(Vec<InlayHint>),
     Folds(Vec<skink_lsp::FoldingRange>),
     Highlights(Vec<Highlight>),
+    Inline(Vec<InlineCompletion>),
     Tokens(Vec<SemanticToken>),
     Colors(Vec<ColorAt>),
     Resolved(Option<String>),
@@ -318,6 +322,7 @@ fn answer(lsp: &dyn LspProvider, path: &Path, ask: Ask) -> Result<Answer, skink_
         Ask::InlayHints(r) => Answer::Inlay(lsp.inlay_hints(path, r)?),
         Ask::Folding => Answer::Folds(lsp.folding_ranges(path)?),
         Ask::Highlights(p) => Answer::Highlights(lsp.document_highlights(path, p)?),
+        Ask::Inline(p) => Answer::Inline(lsp.inline_completions(path, p)?),
         Ask::Tokens => Answer::Tokens(lsp.semantic_tokens(path)?),
         Ask::Colors => Answer::Colors(lsp.document_colors(path)?),
         Ask::Resolve(item) => Answer::Resolved(lsp.resolve_completion(path, &item)?),

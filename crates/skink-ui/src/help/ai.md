@@ -40,3 +40,12 @@ Files the agent writes are staged and open in the refactor preview when its turn
 - Per mode: `.rewrite`, `.ask`, `.search`, `.implement`.
 
 Saving a change to these tests the agent with a one-line chat in a throwaway folder and shows "Claude Code ✓" or why not. `:agents` lists the agents and the last check; `:agents check` runs it now. `:settings json` puts a reference of agents, models and effort at the top of the file.
+
+## Ghost text
+
+A suggestion for the rest of the line, in grey after the cursor once you pause. Tab takes it, Alt-Right takes its next word, Esc drops it; typing the same text keeps it. While a completion list is open, that list has the keys. Off until `"ghosttext"` in your settings names where suggestions come from:
+
+- `"lsp"`: a language server that offers `textDocument/inlineCompletion`. Most language servers do not; add one with `"lsp.<language>"`.
+- `"http://127.0.0.1:8012"`: a llama.cpp server (`llama-server`) with a fill-in-the-middle model. It gets the text around the cursor. Only addresses on this machine work, so your code is never sent anywhere else.
+
+A project's settings cannot turn this on.

@@ -94,6 +94,7 @@ pub enum Want {
     },
     /// Uses of the symbol at the cursor.
     Marks(crate::marks::At),
+    Ghost(crate::ghost::At),
     Tokens(crate::marks::Stamp),
     Colors(crate::marks::Stamp),
     Rename,
@@ -254,6 +255,7 @@ impl App {
                     | Want::Folding { .. }
                     | Want::Bulb(_)
                     | Want::Marks(_)
+                    | Want::Ghost(_)
                     | Want::Tokens(_)
                     | Want::Colors(_)
                     | Want::Resolve(_)
@@ -339,6 +341,7 @@ impl App {
                     Want::Folding { .. } => self.doc.editor.fold_spans_unavailable(),
                     Want::Bulb(at) => self.intel.bulb = Bulb::Known { at, lit: false },
                     Want::Marks(at) => self.no_highlights(at),
+                    Want::Ghost(at) => self.no_ghost(at),
                     Want::Tokens(s) => self.doc.tokens = Held::Unavailable(s),
                     Want::Colors(s) => self.doc.colors = Held::Unavailable(s),
                     Want::Resolve(i) => self.resolved(i, None),
@@ -383,6 +386,7 @@ impl App {
                 };
             }
             (Want::Marks(at), Answer::Highlights(found)) => self.on_highlights(at, &found),
+            (Want::Ghost(at), Answer::Inline(found)) => self.on_inline(at, &found),
             (Want::Tokens(s), Answer::Tokens(found)) => self.on_tokens(s, found),
             (Want::Colors(s), Answer::Colors(found)) => self.on_colors(s, &found),
             (Want::Execute, Answer::Done) => {}

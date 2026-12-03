@@ -1780,6 +1780,13 @@ mod intel_fake {
                 at(pos.line + 1, Access::Write),
             ])
         }
+        fn inline_completions(&self, _: &Path, pos: Position) -> Result<Vec<InlineCompletion>> {
+            let at = Position::new(pos.line, pos.col);
+            Ok(vec![InlineCompletion {
+                text: "two three\nfour".into(),
+                range: Some(Range::new(at, at)),
+            }])
+        }
         fn semantic_tokens(&self, _: &Path) -> Result<Vec<SemanticToken>> {
             Ok(vec![SemanticToken {
                 line: 1,
@@ -4664,4 +4671,127 @@ fn json_previews_as_a_tree_for_keys_and_clicks() {
     click(&mut a, main.x + 40);
     assert_eq!(lines(&mut a), 3, "a click elsewhere only moves the cursor");
     std::fs::remove_dir_all(&d).unwrap();
+}
+
+/// Wait until a suggestion shows (or nothing more can come).
+fn await_ghost(a: &mut App) {
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(4);
+    while a.ghost_text().is_none() && std::time::Instant::now() < end {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        a.poll_background();
+        a.on_timeout();
+    }
+}
+
+#[test]
+fn ghost_text_is_taken_whole_by_word_by_typing_or_dropped() {
+    use KeyCode::{Char, Esc, Right, Tab};
+    const NONE: KeyModifiers = KeyModifiers::NONE;
+    const ALT: KeyModifiers = KeyModifiers::ALT;
+    // (keys once "two three" shows, the line, what still shows)
+    type Case = (
+        &'static [(KeyCode, KeyModifiers)],
+        &'static str,
+        Option<&'static str>,
+    );
+    let cases: &[Case] = &[
+        (&[(Tab, NONE)], "1 two three;", None),
+        (&[(Right, ALT)], "1 two;", Some(" three")),
+        (&[(Right, ALT), (Right, ALT)], "1 two three;", None),
+        (
+            &[(Char('t'), NONE), (Char('w'), NONE)],
+            "1 tw;",
+            Some("o three"),
+        ),
+        (&[(Char('t'), NONE), (Tab, NONE)], "1 two three;", None),
+        (&[(Char('x'), NONE)], "1 x;", None),
+        (&[(Esc, NONE)], "1 ;", None),
+        (&[(Esc, NONE), (Tab, NONE)], "1 \t;", None),
+        (&[(KeyCode::Left, NONE)], "1 ;", None),
+    ];
+    for (keys, line, left) in cases {
+        let (mut a, d) = intel_app(
+            "ghost", "1;
+",
+        );
+        a.settings.ghost_text = "lsp".into();
+        a.settings.autocomplete = false;
+        a.poll_background();
+        a.doc.editor.goto(Some(1), Some(2));
+        a.poll_background();
+        assert_eq!(a.ghost_text(), None, "moving asks nothing");
+        press(&mut a, Char(' '), NONE);
+        await_ghost(&mut a);
+        assert_eq!(a.ghost_text(), Some("two three"), "one line only");
+        // Drawn after the cursor, before the rest of the line.
+        let mut t = Terminal::new(TestBackend::new(60, 10)).unwrap();
+        t.draw(|f| a.render(f)).unwrap();
+        let at = t.get_cursor_position().unwrap();
+        let row: String = (at.x..60)
+            .map(|x| t.backend().buffer()[(x, at.y)].symbol())
+            .collect();
+        assert!(row.starts_with("two three;"), "{row}");
+        assert_eq!(a.doc.editor.buffer.line_text(0), "1 ;", "not in the file");
+        for (k, m) in *keys {
+            press(&mut a, *k, *m);
+            a.poll_background();
+        }
+        assert_eq!(a.doc.editor.buffer.line_text(0), *line, "{keys:?}");
+        assert_eq!(a.ghost_text(), *left, "{keys:?}");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+}
+
+#[test]
+fn a_local_model_suggests_and_a_missing_one_is_mentioned_once() {
+    use std::io::{Read, Write};
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", server.local_addr().unwrap());
+    let seen = std::thread::spawn(move || {
+        let (mut s, _) = server.accept().unwrap();
+        s.set_read_timeout(Some(std::time::Duration::from_secs(5)))
+            .unwrap();
+        let mut got = String::new();
+        while !got.ends_with('}') {
+            let mut part = [0; 4096];
+            let n = s.read(&mut part).unwrap();
+            got.push_str(&String::from_utf8_lossy(&part[..n]));
+        }
+        let body = r#"{"content": "llo\u001b[31m"}"#;
+        let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", body.len());
+        s.write_all((head + body).as_bytes()).unwrap();
+        got
+    });
+    let mut a = app("
+after");
+    a.poll_background();
+    a.settings.ghost_text = url;
+    a.poll_background();
+    type_str(&mut a, "he");
+    await_ghost(&mut a);
+    assert_eq!(a.ghost_text(), Some("llo"), "cut at a control character");
+    let got = seen.join().unwrap();
+    assert!(got.starts_with("POST /infill "), "{got}");
+    assert!(got.contains(r#""input_prefix":"he""#) && got.contains(r#""input_suffix":"\nafter""#));
+    // The server is gone now: said once.
+    let mut said = Vec::new();
+    for _ in 0..2 {
+        a.doc.editor.message = None;
+        type_str(&mut a, "z");
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(8);
+        a.poll_background();
+        while !matches!(a.ghost, crate::ghost::Ghost::Nothing(_)) && std::time::Instant::now() < end
+        {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            a.poll_background();
+            a.on_timeout();
+        }
+        said.push(a.doc.editor.message.is_some());
+    }
+    assert_eq!(said, [true, false]);
+    // Off asks nothing.
+    a.settings.ghost_text = "off".into();
+    type_str(&mut a, "q");
+    a.poll_background();
+    assert_eq!(a.ghost_timeout(), None);
 }

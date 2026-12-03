@@ -8,9 +8,9 @@
 use skink_core::Backend;
 use skink_lsp::{
     CodeAction, ColorAt, CompletionItem, Diagnostic, DocumentSymbol, FormattingOptions, GotoKind,
-    Highlight, Hover, InlayHint, Location, LspError, LspEvent, LspProvider, Position, Range,
-    Result, SemanticToken, ServerCommand, ServerStatus, SignatureHelp, SymbolInfo, TextEdit,
-    WorkspaceEdit,
+    Highlight, Hover, InlayHint, InlineCompletion, Location, LspError, LspEvent, LspProvider,
+    Position, Range, Result, SemanticToken, ServerCommand, ServerStatus, SignatureHelp, SymbolInfo,
+    TextEdit, WorkspaceEdit,
 };
 use std::{
     collections::HashMap,
@@ -243,6 +243,11 @@ impl LspProvider for FallbackLsp {
     fn document_highlights(&self, path: &Path, pos: Position) -> Result<Vec<Highlight>> {
         self.provider(self.route(path))
             .document_highlights(path, pos)
+    }
+
+    fn inline_completions(&self, path: &Path, pos: Position) -> Result<Vec<InlineCompletion>> {
+        self.provider(self.route(path))
+            .inline_completions(path, pos)
     }
 
     fn semantic_tokens(&self, path: &Path) -> Result<Vec<SemanticToken>> {

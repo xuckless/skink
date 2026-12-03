@@ -491,6 +491,34 @@ pub(crate) fn highlights(res: &mut Resolver, uri: &str, v: Value) -> Result<Vec<
         .collect())
 }
 
+pub(crate) fn inline_completions(
+    res: &mut Resolver,
+    uri: &str,
+    v: Value,
+) -> Result<Vec<InlineCompletion>> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct W {
+        /// A string, or a snippet object (not asked for, left out).
+        insert_text: Value,
+        range: Option<WRange>,
+    }
+    let list = match v {
+        Value::Object(mut o) => o.remove("items").unwrap_or(Value::Null),
+        v => v,
+    };
+    let items: Vec<W> = parse_opt(list, "inline completions")?.unwrap_or_default();
+    Ok(items
+        .into_iter()
+        .filter_map(|i| {
+            Some(InlineCompletion {
+                text: i.insert_text.as_str()?.to_owned(),
+                range: i.range.map(|r| res.range(uri, &r)),
+            })
+        })
+        .collect())
+}
+
 /// The names a server's token numbers stand for.
 pub(crate) struct Legend {
     kinds: Vec<TokenKind>,

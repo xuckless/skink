@@ -28,6 +28,7 @@ pub use client::{CancelHandle, Image, McpClient, Progress, Timeouts, ToolInfo, T
 pub use delegated::{DelegatedAgents, DelegatedLsp, HostLink, LinkError, LinkPolicy, lsp_timeouts};
 pub use error::{Error, Result};
 pub use fallback::FallbackLsp;
+pub use http::post_json;
 pub use providers::{ProviderOptions, Providers, providers_from_env, providers_with};
 
 use skink_core::Backend;

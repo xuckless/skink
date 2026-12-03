@@ -109,6 +109,14 @@ pub enum Access {
     Write,
 }
 
+/// Text a server suggests (`textDocument/inlineCompletion`), replacing
+/// `range` or put at the cursor.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InlineCompletion {
+    pub text: String,
+    pub range: Option<Range>,
+}
+
 /// What a name is, from the server (`textDocument/semanticTokens`). Kinds
 /// the grammar already tells apart are `Other`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
