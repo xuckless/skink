@@ -12,6 +12,16 @@ Everything opens as a tab: files, help, command output, git views, settings and 
 | `skink DIR` | a folder: file tree and an empty buffer |
 | `skink` | inside a project: your last session; elsewhere a scratch buffer |
 
+## The start screen
+
+With no file open, Skink shows common actions, recent projects and recent files. Click one, or use Up / Down and Enter. Start typing and it goes away. A new empty tab shows it too.
+
+## The hint bar
+
+The bottom row shows the most useful keys for where you are: the editor, a selection, the file tree, a git view, the debugger, a preview or a terminal. It hides in small windows. Turn it off with `"hints": false`.
+
+Some terminals cannot send every key. Skink hides those keys from hints, menus and the palette, and `:keys` says what arrives instead.
+
 ## Tabs
 
 | Key | Does |

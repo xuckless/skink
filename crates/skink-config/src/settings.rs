@@ -131,6 +131,8 @@ pub const DEFAULT_SETTINGS: &str = r#"{
     "macoptionisalt": "auto",
     // A menu bar along the top (F10 opens the menus either way).
     "menubar": false,
+    // A row at the bottom with the most useful keys right now.
+    "hints": true,
     "updates": "notify",
     "ai.agent": "auto",
     "ai.model": "default",
@@ -337,6 +339,8 @@ pub struct Settings {
     pub sticky_scroll: bool,
     /// A menu bar row above the tabs (F10 opens the menus either way).
     pub menubar: bool,
+    /// A bottom row with the most useful keys for what has the focus.
+    pub hints: bool,
     /// Wrap long lines at the view's width.
     pub soft_wrap: bool,
     /// Wrapped lines break at spaces (else anywhere).
@@ -504,6 +508,7 @@ impl Default for Settings {
             rulers: Vec::new(),
             sticky_scroll: true,
             menubar: false,
+            hints: true,
             soft_wrap: false,
             word_wrap: true,
             git_gutter: true,
@@ -727,6 +732,7 @@ impl Settings {
                 },
                 ("stickyscroll", Value::Bool(b)) => s.sticky_scroll = *b,
                 ("menubar", Value::Bool(b)) => s.menubar = *b,
+                ("hints", Value::Bool(b)) => s.hints = *b,
                 ("softwrap", Value::Bool(b)) => s.soft_wrap = *b,
                 ("wordwrap", Value::Bool(b)) => s.word_wrap = *b,
                 ("gitgutter", Value::Bool(b)) => s.git_gutter = *b,

@@ -102,18 +102,28 @@ impl App {
         // A file for another tool (git, Ctrl-G in an AI TUI) gets a hint
         // line with the keys that finish or cancel it.
         let hint = (!self.active_is_term()).then(|| self.lean_hint()).flatten();
+        let hints = match zoomed {
+            true => 0,
+            false => self.hint_rows(full.height),
+        };
         let [menu_bar, top, body, status, hint_area] = Layout::vertical([
             Constraint::Length(u16::from(self.settings.menubar && !zoomed)),
             Constraint::Length(u16::from(!zoomed)),
             Constraint::Min(1),
             Constraint::Length(status_h),
-            Constraint::Length(u16::from(hint.is_some())),
+            Constraint::Length(if hint.is_some() { 1 } else { hints }),
         ])
         .areas(full);
         if let Some(h) = &hint {
             let style = Style::new().fg(t.c(t.comment)).bg(t.c(t.bg_hl));
             frame.render_widget(
                 ratatui::widgets::Paragraph::new(h.as_str()).style(style),
+                hint_area,
+            );
+        } else if hint_area.height > 0 {
+            let line = self.hint_line(hint_area.width);
+            frame.render_widget(
+                Paragraph::new(line).style(Style::new().bg(t.c(t.bg_dark))),
                 hint_area,
             );
         }
@@ -901,7 +911,9 @@ impl App {
         self.render_rulers(frame, area, rows.len(), gutter, hscroll);
         self.render_sticky(frame, area, &sticky, sticky_syntax, gutter, hscroll);
         self.render_hscrollbar(frame, area, gutter, width, widest, hscroll);
-        self.render_empty_hint(frame, area, gutter);
+        if self.pass == crate::splits::Pass::Focused {
+            self.render_start(frame, area, gutter);
+        }
         let find_lines = self.find_match_lines();
         self.render_scroll_marks(frame, area, diags, &find_lines);
         let brackets = self.doc.bracket_pair();
@@ -991,48 +1003,6 @@ impl App {
             place_cursor(frame, pos.0, pos.1);
         }
         Some(pos)
-    }
-
-    /// First steps, dimmed, in an empty never-saved buffer (where a new
-    /// user lands), gone with the first character typed.
-    fn render_empty_hint(&self, frame: &mut Frame, area: Rect, gutter: usize) {
-        let b = &self.doc.editor.buffer;
-        if b.len_chars() > 0
-            || b.path().is_some()
-            || !matches!(self.doc.role, crate::doc::DocRole::Normal)
-            || area.height < 8
-        {
-            return;
-        }
-        // The keys as bound now (presets and bindings.json move them).
-        let bindings = self.keymap.bindings();
-        // Key names from bindings() are already readable (`Alt-P`); the
-        // simplest one when several keys do it.
-        let key = |chain: &str| {
-            bindings
-                .iter()
-                .filter(|(_, c)| c == chain)
-                .map(|(k, _)| k.clone())
-                .min_by_key(String::len)
-        };
-        let lines: Vec<String> = [
-            ("CommandPalette", "all commands"),
-            ("command-edit:", "command line (try :help)"),
-            ("QuickOpen", "open a file"),
-            ("ToggleTree", "file tree"),
-        ]
-        .iter()
-        .filter_map(|(chain, what)| key(chain).map(|k| format!("{k:<10} {what}")))
-        .collect();
-        let style = Style::new().fg(self.theme.c(self.theme.comment));
-        let x = area.x + gutter as u16 + 2;
-        for (i, l) in lines.iter().enumerate() {
-            let y = area.y + 2 + i as u16;
-            if y >= area.bottom() || x + l.width() as u16 >= area.right() {
-                return;
-            }
-            frame.buffer_mut().set_string(x, y, l, style);
-        }
     }
 
     /// A thin thumb on the bottom row when visible lines are wider than the

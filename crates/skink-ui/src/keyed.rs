@@ -676,6 +676,7 @@ impl App {
 
     pub(crate) fn render_key_editor(&mut self, frame: &mut Frame, area: Rect) {
         let t = self.theme;
+        let protocol = self.keys_protocol;
         let Overlay::Keys(k) = &mut self.overlay else {
             return;
         };
@@ -788,11 +789,7 @@ impl App {
             let keys = if row.keys.is_empty() {
                 "no key".to_owned()
             } else {
-                row.keys
-                    .iter()
-                    .map(|k| commands::pretty_key(k))
-                    .collect::<Vec<_>>()
-                    .join(", ")
+                row.keys.join(", ")
             };
             let mark = match (selected, row.changed()) {
                 (true, _) => "▸",
@@ -827,10 +824,22 @@ impl App {
                     format!("{:<cw$}  ", crate::view::truncate(&cmd, cw)),
                     Style::new().fg(t.c(t.purple)),
                 ),
-                Span::styled(
-                    crate::view::truncate(&row.about, w.saturating_sub(used)),
-                    Style::new().fg(t.c(t.comment)),
-                ),
+                match row.keys.iter().find_map(|k| {
+                    let spec = skink_config::parse_key(k)?;
+                    protocol.arrives_as(&spec).map(|as_| (k, as_))
+                }) {
+                    Some((k, as_)) => Span::styled(
+                        crate::view::truncate(
+                            &format!("{k} arrives as {as_} here"),
+                            w.saturating_sub(used),
+                        ),
+                        Style::new().fg(t.c(t.yellow)),
+                    ),
+                    None => Span::styled(
+                        crate::view::truncate(&row.about, w.saturating_sub(used)),
+                        Style::new().fg(t.c(t.comment)),
+                    ),
+                },
             ]);
             frame.render_widget(
                 Paragraph::new(line).style(Style::new().bg(bg)),

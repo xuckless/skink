@@ -238,6 +238,9 @@ impl App {
         if self.git_peek_key(&spec) {
             return;
         }
+        if self.start_key(&spec) {
+            return;
+        }
         if self.popup_key(&spec) {
             return;
         }
@@ -678,6 +681,12 @@ impl App {
             return;
         }
         self.focus_main();
+        if matches!(m.kind, MouseEventKind::Down(MouseButton::Left))
+            && !self.active_is_term()
+            && self.start_click(m.column, m.row)
+        {
+            return;
+        }
         let (col, row) = (m.column - self.areas.main.x, m.row - self.areas.main.y);
         if self.active_is_term() {
             if m.modifiers.contains(KeyModifiers::CONTROL)

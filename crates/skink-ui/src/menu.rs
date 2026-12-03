@@ -393,6 +393,11 @@ pub fn titles(x: u16) -> Vec<(u16, u16, usize)> {
 }
 
 impl App {
+    /// This terminal cannot send the key `k` (a name from `bindings()`).
+    pub(crate) fn key_lost(&self, k: &str) -> bool {
+        skink_config::parse_key(k).is_some_and(|spec| self.keys_protocol.lost(&spec))
+    }
+
     /// The shortest key that runs `run` (an action chain), readable.
     pub(crate) fn menu_key(&self, run: &str) -> String {
         if run.starts_with(':') || run.is_empty() {
@@ -404,9 +409,9 @@ impl App {
             .into_iter()
             .filter(|(_, c)| c == run || c.split(['|', ',']).any(|n| n.trim() == first))
             .map(|(k, _)| k)
+            .filter(|k| !self.key_lost(k))
             // The chord people know (Ctrl-S) over a function key (F2).
             .min_by_key(|k| (k.starts_with('F'), k.len(), k.clone()))
-            .map(|k| crate::commands::pretty_key(&k))
             .unwrap_or_default()
     }
 

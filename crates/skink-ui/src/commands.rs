@@ -1760,6 +1760,7 @@ pub fn palette_items(app: &App) -> Vec<crate::picker::Item> {
             // Already readable (`Alt-P`); pretty_key would read the capital
             // as Shift. The simplest key when several do it.
             .map(|(k, _)| k)
+            .filter(|k| !app.key_lost(k))
             .min_by_key(String::len)
             .unwrap_or_default()
     };

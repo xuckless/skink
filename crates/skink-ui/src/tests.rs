@@ -700,10 +700,10 @@ fn keys_never_reach_a_hidden_document() {
 fn a_new_user_sees_first_steps_and_colon_works_in_the_tree() {
     let d = disk_dir("firststeps");
     let mut a = app("");
-    let s = screen(&mut a, 70, 12).join("\n");
-    assert!(s.contains("F1") && s.contains("all commands"), "{s}");
+    let s = screen(&mut a, 70, 24).join("\n");
+    assert!(s.contains("F1") && s.contains("All commands"), "{s}");
     assert!(s.contains("Ctrl-E") && s.contains(":help"), "{s}");
-    assert!(s.contains("Alt-P ") && !s.contains("Alt-Shift-P"), "{s}");
+    assert!(s.contains("Alt-P") && !s.contains("Alt-Shift-P"), "{s}");
     // The palette names the same key (it used to say Alt-Shift-P).
     let quick = commands::palette_items(&a)
         .into_iter()
@@ -734,8 +734,8 @@ fn a_new_user_sees_first_steps_and_colon_works_in_the_tree() {
     // The hint goes with the first character.
     press(&mut a, KeyCode::Esc, KeyModifiers::NONE);
     type_str(&mut a, "x");
-    let s = screen(&mut a, 70, 12).join("\n");
-    assert!(!s.contains("all commands"), "{s}");
+    let s = screen(&mut a, 70, 24).join("\n");
+    assert!(!s.contains("All commands"), "{s}");
     let _ = std::fs::remove_dir_all(&d);
 }
 
@@ -3563,7 +3563,7 @@ fn f1_in_the_palette_opens_help_on_that_command() {
     }
     press(&mut a, KeyCode::F(1), KeyModifiers::NONE);
     assert!(matches!(a.overlay, crate::Overlay::None));
-    let s = screen(&mut a, 100, 20);
+    let s = screen(&mut a, 100, 21);
     assert!(s[0].contains("Help"), "{s:#?}");
     assert!(
         s.iter().any(|l| l.to_lowercase().contains("comment")),
@@ -4107,4 +4107,64 @@ fn clicking_the_path_lists_the_files_beside_it() {
     press(&mut a, KeyCode::Enter, KeyModifiers::NONE);
     assert_eq!(a.doc.title(), "a.txt");
     std::fs::remove_dir_all(&d).unwrap();
+}
+
+#[test]
+fn the_start_screen_opens_recent_files_and_projects() {
+    let d = disk_dir("startscreen");
+    std::fs::create_dir_all(d.join("proj/src")).unwrap();
+    std::fs::write(d.join("proj/Cargo.toml"), "").unwrap();
+    let file = d.join("proj/src/recent_one.rs");
+    std::fs::write(&file, "fn main() {}\n").unwrap();
+    let start = || {
+        let mut a = app("");
+        a.recent = vec![file.clone()];
+        a
+    };
+    let mut a = start();
+    let s = screen(&mut a, 100, 30).join("\n");
+    for want in ["Recent projects", "proj", "Recent files", "recent_one.rs"] {
+        assert!(s.contains(want), "{want}: {s}");
+    }
+    // Up wraps to the last row: the recent file.
+    press(&mut a, KeyCode::Up, KeyModifiers::NONE);
+    press(&mut a, KeyCode::Enter, KeyModifiers::NONE);
+    assert_eq!(a.doc.editor.buffer.text(), "fn main() {}\n");
+    // A click opens it too; the row above is the project.
+    let mut a = start();
+    let s = screen(&mut a, 100, 30);
+    let at = |text: &str| {
+        let y = s.iter().position(|l| l.contains(text)).unwrap();
+        let x = s[y].find(text).unwrap();
+        (x as u16, y as u16)
+    };
+    let (_, y) = at("Recent projects");
+    let (x, _) = at("recent_one.rs");
+    assert!(a.start_click(x, y + 1));
+    assert_eq!(a.focus(), Focus::Tree);
+    // Enter with nothing selected, or typing, is plain editing.
+    let mut a = start();
+    press(&mut a, KeyCode::Enter, KeyModifiers::NONE);
+    assert_eq!(a.doc.editor.buffer.text(), "\n");
+    assert!(!screen(&mut a, 100, 30).join("\n").contains("Recent files"));
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn the_hint_bar_follows_the_focus_and_can_be_hidden() {
+    let d = disk_dir("hintbar");
+    let mut a = app("some text");
+    let last = |a: &mut App| screen(a, 120, 24).pop().unwrap();
+    assert!(last(&mut a).contains("find file"));
+    press(&mut a, KeyCode::Right, KeyModifiers::SHIFT);
+    assert!(last(&mut a).contains("copy"));
+    a.set_tree_root(d.clone(), true);
+    assert!(last(&mut a).contains("rename"));
+    press(&mut a, KeyCode::Esc, KeyModifiers::NONE);
+    a.settings.hints = false;
+    assert!(
+        last(&mut a).contains("EDIT"),
+        "the status line is last again"
+    );
+    let _ = std::fs::remove_dir_all(&d);
 }

@@ -32,6 +32,7 @@ mod gitlog;
 mod gitui;
 mod handoff;
 mod help;
+mod hints;
 mod icons;
 mod input;
 mod intel;
@@ -68,6 +69,7 @@ mod sidebar;
 mod softwrap;
 mod splits;
 pub mod ssh;
+mod start;
 mod tabs;
 mod tasks;
 mod termrestart;
@@ -366,6 +368,9 @@ pub struct App {
     exit: Exit,
     title: title::WindowTitle,
     press: events::MousePress,
+    start: start::Start,
+    /// Which chords the terminal can send.
+    keys_protocol: hints::KeyProtocol,
     /// Recently closed files, newest last.
     closed: Vec<tabs::Closed>,
     /// Clickable parts of the status line from the last frame (x0, x1).
@@ -462,6 +467,12 @@ impl App {
             exit: Exit::Done,
             title: title::WindowTitle::default(),
             press: events::MousePress::None,
+            start: start::Start::default(),
+            keys_protocol: if cfg!(test) {
+                hints::KeyProtocol::Kitty
+            } else {
+                hints::KeyProtocol::Legacy
+            },
             closed: Vec::new(),
             crumb_hits: Vec::new(),
         }
@@ -554,6 +565,11 @@ impl App {
 
     fn any_dirty(&self) -> bool {
         (0..self.tabs.len()).any(|i| self.doc_at(i).is_some_and(|d| d.editor.buffer.is_dirty()))
+    }
+
+    /// Open a folder: the file tree, with the keys in it.
+    pub(crate) fn open_folder(&mut self, dir: &Path) {
+        self.set_tree_root(doc::canonical(dir), true);
     }
 
     /// Select tab `idx`. A parked document is swapped in as the live one.
@@ -743,7 +759,7 @@ impl App {
         self.record_jump();
         let loc = skink_core::parse_location(input, Path::exists);
         if loc.path.is_dir() {
-            self.set_tree_root(doc::canonical(&loc.path), true);
+            self.open_folder(&loc.path);
         } else if loc.path.exists() {
             self.open_path(&loc.path);
             if loc.line.is_some() {
@@ -1815,6 +1831,7 @@ pub fn run(mut app: App, exit_after_first_frame: bool) -> io::Result<Exit> {
     // starts, since the query reads the terminal's answer.
     let kitty = enhanced_keys_supported();
     if kitty {
+        app.keys_protocol = hints::KeyProtocol::Kitty;
         let _ = execute!(
             io::stdout(),
             PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES)
