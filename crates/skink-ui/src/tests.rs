@@ -4530,3 +4530,47 @@ fn unused_code_fades_and_deprecated_code_is_struck() {
     );
     std::fs::remove_dir_all(&d).unwrap();
 }
+
+#[test]
+fn colour_swatches_do_not_move_the_cursor_or_clicks() {
+    let d = disk_dir("swatch");
+    let f = d.join("a.css");
+    std::fs::write(&f, "a { color: #ff0000; b: #00ff00 }\n").unwrap();
+    let mut a = app("");
+    a.theme = crate::theme::Theme::tokyo_night(true);
+    a.open_path(&f);
+    let b = draw(&mut a, 70, 8);
+    let shown = screen(&mut a, 70, 8).join("\n");
+    assert!(
+        shown.contains("color: \u{25a0} #ff0000; b: \u{25a0} #00ff00"),
+        "{shown}"
+    );
+    assert_eq!(
+        cell_of(&b, "\u{25a0}").fg,
+        ratatui::style::Color::Rgb(255, 0, 0)
+    );
+    // Where each column is drawn, a click finds that column again.
+    let main = a.areas.main;
+    let mut t = Terminal::new(TestBackend::new(70, 8)).unwrap();
+    for col in 0..=32 {
+        a.doc.editor.goto(Some(1), Some(col + 1));
+        t.draw(|f| a.render(f)).unwrap();
+        let at = t.get_cursor_position().unwrap();
+        let x = (at.x - main.x) as usize - a.gutter_width();
+        let row = a.vrow_at_row(0, main.height as usize).unwrap();
+        assert_eq!(a.col_at(&row, x), col, "cell {x}");
+        let text = a.doc.editor.buffer.line_text(0);
+        if let Some(c) = text.chars().nth(col) {
+            assert_eq!(t.backend().buffer()[(at.x, at.y)].symbol(), c.to_string());
+        }
+    }
+    // Soft-wrapped: a row that is full keeps its text instead.
+    a.set_soft_wrap(true);
+    let shown = screen(&mut a, 20, 10).join("\n");
+    assert!(shown.contains("#00ff00"), "{shown}");
+    let mut off = a.settings.clone();
+    off.color_swatches = false;
+    a.apply_settings(off);
+    assert!(!screen(&mut a, 70, 8).join("\n").contains('\u{25a0}'));
+    std::fs::remove_dir_all(&d).unwrap();
+}

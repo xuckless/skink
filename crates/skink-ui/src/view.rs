@@ -6,6 +6,7 @@
 //! next input event needs (areas, tab hit boxes, horizontal scroll) and the
 //! lazily updated syntax tree.
 
+use crate::inline::{self, Inline};
 use crate::tabs::{Crumb, Pin};
 use crate::{
     App, Areas, Focus, Overlay, SidebarView, Tab, TabHit, icons, lsp, picker, prompt::PromptKind,
@@ -647,8 +648,11 @@ impl App {
         // sideways and has not moved the cursor since.
         let ed = &self.doc.editor;
         let tab = ed.tab_width;
+        let labels = self.inline_labels(ed.cursor.line);
+        let before = labels.iter().filter(|l| l.0 <= ed.cursor.col);
         let cursor_x =
-            crate::text::display_col(&ed.buffer.line_text(ed.cursor.line), ed.cursor.col, tab);
+            crate::text::display_col(&ed.buffer.line_text(ed.cursor.line), ed.cursor.col, tab)
+                + before.map(|l| l.1.width()).sum::<usize>();
         let widest = (first..last)
             .map(|l| {
                 let text = ed.buffer.line_text(l);
@@ -683,7 +687,7 @@ impl App {
         self.refresh_inlays(first, last);
         self.refresh_folds();
         self.follow_edits();
-        let inlays: Vec<Vec<(usize, String)>> = (first..last).map(|l| self.inlays_on(l)).collect();
+        let mut row_inlines: Vec<Vec<Inline>> = Vec::with_capacity(vrows.len());
         let syntax = self.syntax_styles(first, last);
         let occurrences = match focused {
             true => self.occurrences_in(first, last),
@@ -852,24 +856,17 @@ impl App {
                     });
                 }
             }
-            // Inlay hints, right to left so earlier columns stay valid.
-            let mut hints = inlays[i - first].clone();
-            hints.retain(|h| vr.holds(h.0.min(len)));
-            hints.sort_by_key(|h| std::cmp::Reverse(h.0));
-            for (col, label) in hints {
-                let x = crate::text::display_col(&text, col.min(len), tab);
-                if let Some(at) = x.checked_sub(rh) {
-                    insert_virtual(
-                        &mut row,
-                        3,
-                        at,
-                        Span::styled(label, Style::new().fg(t.c(t.comment)).bg(t.c(row_bg))),
-                    );
-                }
+            // Right to left so earlier columns stay valid.
+            let inlines = self.inlines(vr, &text, rh);
+            for item in inlines.iter().rev() {
+                let style = Style::new().fg(t.c(item.fg)).bg(t.c(row_bg));
+                insert_virtual(&mut row, 3, item.x, Span::styled(item.label.clone(), style));
             }
+            // What follows the line goes after all of them.
+            let end = crate::text::display_col(&text, len, tab) + 1 + inline::shift(&inlines, len);
+            row_inlines.push(inlines);
             if let Some(f) = ed.folds().at_header(i).filter(|_| vr.last) {
                 let n = f.hidden_lines();
-                let end = crate::text::display_col(&text, len, tab) + 1;
                 if let Some(at) = end.checked_sub(rh) {
                     insert_virtual(
                         &mut row,
@@ -882,7 +879,6 @@ impl App {
                     );
                 }
             }
-            let end = crate::text::display_col(&text, len, tab) + 1;
             if let Some(c) = conflicts.iter().find(|c| c.start == i && vr.last)
                 && let Some(mut at) = (end + 1).checked_sub(rh)
             {
@@ -991,7 +987,8 @@ impl App {
                 hscroll
             };
             let x = crate::text::display_col(&text, col, tab);
-            Some((r, x.checked_sub(x0)? + gutter))
+            let added = inline::shift(row_inlines.get(r)?, col);
+            Some((r, x.checked_sub(x0)? + added + gutter))
         };
 
         // Extra cursors: their selections, then a block at each head.

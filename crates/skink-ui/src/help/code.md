@@ -67,3 +67,5 @@ Every server gets the open files. Problems, completions and code actions come fr
 Rest the cursor on a name and every other use of it on screen is marked; places that change it are a little stronger and underlined. Without a language server, the same word is marked instead. Off with `"occurrences": false`.
 
 With a language server, names are coloured by what they are: macros are bold, traits and type parameters are italic, mutable variables are underlined, deprecated names are struck through and unused code fades. Off with `"semantictokens": false`.
+
+Colours written as `#7aa2f7`, `rgb(...)` or `hsl(...)` have a small square of that colour before them in style sheets, theme files, JSON, TOML, YAML and other config files (and wherever the language server reports colours). The square is not in the file. Off with `"colorswatches": false`.

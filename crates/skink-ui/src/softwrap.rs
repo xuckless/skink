@@ -4,6 +4,7 @@
 
 use crate::App;
 use crate::doc::WrapPref;
+use crate::inline::{self, Hit};
 use skink_core::{VRow, Wrap};
 
 impl App {
@@ -70,8 +71,18 @@ impl App {
     pub(crate) fn col_at(&self, r: &VRow, x: usize) -> usize {
         let ed = &self.doc.editor;
         let text = ed.buffer.line_text(r.line);
+        let x0 = match ed.wrap() {
+            Wrap::Off => self.doc.hview.offset,
+            Wrap::Words(_) | Wrap::Chars(_) => {
+                crate::text::display_col(&text, r.start, ed.tab_width)
+            }
+        };
+        let x = match inline::hit(&self.inlines(r, &text, x0), x) {
+            Hit::Label { col } => return col,
+            Hit::Text { x } => x,
+        };
         match ed.wrap() {
-            Wrap::Off => crate::text::char_col_at(&text, x + self.doc.hview.offset, ed.tab_width),
+            Wrap::Off => crate::text::char_col_at(&text, x + x0, ed.tab_width),
             Wrap::Words(_) | Wrap::Chars(_) => {
                 skink_core::wrap::col_in_row(&text, r, x, ed.tab_width)
             }
