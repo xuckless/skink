@@ -20,7 +20,7 @@ pub use buffer::{
     Access, Buffer, ByteEdit, DiskChange, DiskStamp, Encoding, LineEnding, ReadOnly, TextPoint,
 };
 pub use command::{Command, CommandRegistry};
-pub use editor::{Conflict, Cursor, Editor, Request, Resolution, ViewState};
+pub use editor::{Conflict, Cursor, Editor, Request, Resolution, Unit, ViewState};
 pub use fold::{Fold, Folds};
 pub use lineops::TextCase;
 pub use location::{Location, parse_location};

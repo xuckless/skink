@@ -11,8 +11,9 @@ use ratatui::{
     layout::Position,
 };
 use skink_config::{Key, KeySpec};
-use skink_core::Request;
+use skink_core::{Cursor, Request, Unit};
 use skink_term::MouseKind;
+use std::time::{Duration, Instant};
 
 const WHEEL_LINES: usize = 3;
 
@@ -41,6 +42,44 @@ fn is_global_key(k: &KeySpec) -> bool {
 const TREE_KEYS: &str = "Files: Enter open · a new file · A new folder · r rename · d trash · \
                          . dotfiles · / filter · : command · Esc back to the editor";
 
+/// Presses this close together in the same cell are one multi-click.
+const MULTI_CLICK: Duration = Duration::from_millis(400);
+
+/// The last left press in the text: what a drag selects by, and what the
+/// next press continues (word, then line, then back to a plain click).
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum MousePress {
+    None,
+    At {
+        when: Instant,
+        doc: crate::doc::DocId,
+        cell: Position,
+        from: Cursor,
+        unit: Unit,
+    },
+}
+
+impl MousePress {
+    fn next_unit(&self, now: Instant, doc: crate::doc::DocId, at: Position) -> Unit {
+        match self {
+            MousePress::At {
+                when,
+                doc: d,
+                cell,
+                unit,
+                ..
+            } if *d == doc && *cell == at && now.duration_since(*when) < MULTI_CLICK => {
+                match unit {
+                    Unit::Char => Unit::Word,
+                    Unit::Word => Unit::Line,
+                    Unit::Line => Unit::Char,
+                }
+            }
+            MousePress::At { .. } | MousePress::None => Unit::Char,
+        }
+    }
+}
+
 impl App {
     pub fn handle_event(&mut self, ev: Event) {
         enum Kind {
@@ -55,6 +94,7 @@ impl App {
             Event::Key(k) => self.handle_key(k),
             Event::Mouse(m) => self.handle_mouse(m),
             Event::Paste(s) => self.handle_paste(&s),
+            Event::FocusLost => self.autosave_on_leave(None),
             Event::FocusGained => {
                 self.check_disk(true);
                 self.git_refresh_all();
@@ -745,14 +785,40 @@ impl App {
                 }
                 let x = (col as usize).saturating_sub(gutter);
                 let char_col = vrow.map_or(0, |r| self.col_at(&r, x));
+                let here = Cursor {
+                    line,
+                    col: char_col,
+                };
+                let doc = self.doc.id;
                 let ed = &mut self.doc.editor;
-                match kind {
-                    // Alt-click adds (or removes) a cursor.
-                    MouseEventKind::Down(_) if m.modifiers.contains(KeyModifiers::ALT) => {
-                        ed.toggle_cursor_at(line, char_col)
-                    }
-                    MouseEventKind::Drag(_) => ed.click(line, char_col, true),
-                    _ => ed.click(line, char_col, false),
+                if matches!(kind, MouseEventKind::Drag(_)) {
+                    return match self.press {
+                        MousePress::At {
+                            doc: d, from, unit, ..
+                        } if d == doc && unit != Unit::Char => ed.select_units(from, here, unit),
+                        _ => ed.click(line, char_col, true),
+                    };
+                }
+                // Alt-click adds (or removes) a cursor.
+                if m.modifiers.contains(KeyModifiers::ALT) {
+                    self.press = MousePress::None;
+                    return ed.toggle_cursor_at(line, char_col);
+                }
+                let (now, cell) = (Instant::now(), Position::new(m.column, m.row));
+                let unit = match m.modifiers.contains(KeyModifiers::SHIFT) {
+                    true => Unit::Char,
+                    false => self.press.next_unit(now, doc, cell),
+                };
+                self.press = MousePress::At {
+                    when: now,
+                    doc,
+                    cell,
+                    from: here,
+                    unit,
+                };
+                match unit {
+                    Unit::Char => ed.click(line, char_col, sideways),
+                    Unit::Word | Unit::Line => ed.select_units(here, here, unit),
                 }
             }
             _ => {}

@@ -3925,3 +3925,73 @@ fn further_command_line_paths_open_behind_the_first() {
     assert_eq!(a.doc.title(), "new.txt");
     std::fs::remove_dir_all(&d).unwrap();
 }
+
+#[test]
+fn double_click_selects_a_word_and_triple_click_the_line() {
+    let mut a = app("one two three\nfour\n");
+    screen(&mut a, 60, 6);
+    let at = |a: &mut App, kind, col| {
+        a.handle_mouse(MouseEvent {
+            kind,
+            column: col,
+            row: 1,
+            modifiers: KeyModifiers::NONE,
+        });
+    };
+    let down = MouseEventKind::Down(MouseButton::Left);
+    // Text starts after the gutter: column 8 is inside "two".
+    for want in [None, Some("two"), Some("one two three\n"), None] {
+        at(&mut a, down, 8);
+        assert_eq!(a.doc.editor.selected_text().as_deref(), want);
+    }
+    // A second press somewhere else starts over; dragging after a double
+    // click selects whole words.
+    at(&mut a, down, 4);
+    at(&mut a, down, 4);
+    at(&mut a, MouseEventKind::Drag(MouseButton::Left), 13);
+    assert_eq!(
+        a.doc.editor.selected_text().as_deref(),
+        Some("one two three")
+    );
+}
+
+#[test]
+fn auto_save_writes_files_but_asks_nothing() {
+    use skink_config::AutoSave;
+    let d = disk_dir("autosave");
+    let f = d.join("a.txt");
+    let text = || std::fs::read_to_string(&f).unwrap();
+    std::fs::write(&f, "one\n").unwrap();
+    let mut a = app("");
+    a.open_path(&f);
+    type_str(&mut a, "A");
+    a.autosave_on_leave(None);
+    assert_eq!(text(), "one\n", "off by default");
+
+    a.settings.autosave = AutoSave::OnFocusChange;
+    a.handle_event(Event::FocusLost);
+    assert_eq!(text(), "Aone\n", "the window lost focus");
+    type_str(&mut a, "B");
+    a.new_scratch_tab();
+    assert_eq!(text(), "ABone\n", "another tab was selected");
+    a.switch_to(0);
+
+    a.settings.autosave = AutoSave::AfterDelay;
+    type_str(&mut a, "C");
+    a.autosave_tick();
+    assert_eq!(text(), "ABone\n", "not before the delay");
+    std::thread::sleep(a.autosave_timeout().unwrap());
+    a.autosave_tick();
+    assert_eq!(text(), "ABCone\n");
+    assert_eq!(a.autosave_timeout(), None, "nothing left to wait for");
+
+    // Changed on disk meanwhile: never overwritten.
+    type_str(&mut a, "D");
+    touch_later(&f, "theirs\n");
+    a.autosave_tick();
+    std::thread::sleep(a.autosave_timeout().unwrap());
+    a.autosave_tick();
+    assert_eq!(text(), "theirs\n");
+    assert_eq!(a.autosave_timeout(), None, "and not retried in a loop");
+    std::fs::remove_dir_all(&d).unwrap();
+}

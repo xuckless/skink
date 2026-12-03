@@ -5,6 +5,8 @@ Keys follow Micro; [every key](keys) has a list.
 | Key | Does |
 |---|---|
 | Shift + arrows, mouse drag | select |
+| double click, triple click | select the word, the line (keep dragging for more) |
+| Shift-click | select to there |
 | Ctrl-A | select all |
 | Ctrl-C / Ctrl-X / Ctrl-V | copy / cut / paste (no selection: the whole line) |
 | Ctrl-Z / Ctrl-Y | undo / redo |

@@ -69,6 +69,21 @@ pub fn font_dir() -> Option<PathBuf> {
     })
 }
 
+/// Every folder fonts live in: the user's and the system's.
+pub fn font_dirs() -> Vec<PathBuf> {
+    let system: &[&str] = if cfg!(windows) {
+        &["C:\\Windows\\Fonts"]
+    } else if cfg!(target_os = "macos") {
+        &["/Library/Fonts"]
+    } else {
+        &["/usr/share/fonts", "/usr/local/share/fonts"]
+    };
+    font_dir()
+        .into_iter()
+        .chain(system.iter().map(PathBuf::from))
+        .collect()
+}
+
 pub const DEFAULT_SETTINGS: &str = r#"{
     // "auto": Tokyo Night, day or night after the terminal's background.
     // :theme lists the others (and previews them).
@@ -90,6 +105,9 @@ pub const DEFAULT_SETTINGS: &str = r#"{
     // After a crash or kill, unsaved edits come back by themselves as
     // unsaved tabs (false: ask for each file when it is opened).
     "restoreunsaved": true,
+    // Save changed files by themselves: "off", "afterDelay" (a second after
+    // the last edit) or "onFocusChange" (leaving the tab or the window).
+    "autosave": "off",
     // Vertical lines at these columns, e.g. [80, 100].
     "rulers": [],
     // Keep the headers of the blocks you are scrolled into at the top.
@@ -142,6 +160,16 @@ pub enum MacOption {
     Always,
     /// Type the characters as they are.
     Never,
+}
+
+/// When changed files are saved without asking (`"autosave"`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AutoSave {
+    Off,
+    /// A moment after the last edit.
+    AfterDelay,
+    /// When the tab or the window loses focus.
+    OnFocusChange,
 }
 
 /// What to do when a newer release exists (`"updates"` in settings.json).
@@ -285,7 +313,7 @@ fn model_choice(v: &str) -> ModelChoice {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Settings {
     pub tabsize: usize,
-    /// "auto", "nerd" or "ascii".
+    /// "auto", "nerd", "unicode" or "ascii".
     pub icons: String,
     pub syntax: bool,
     pub indent_guides: bool,
@@ -303,6 +331,7 @@ pub struct Settings {
     pub restore_session: bool,
     /// Unsaved edits left by a crash come back without asking.
     pub restore_unsaved: bool,
+    pub autosave: AutoSave,
     /// Columns (1-based) marked with a ruler.
     pub rulers: Vec<usize>,
     pub sticky_scroll: bool,
@@ -471,6 +500,7 @@ impl Default for Settings {
             inlay_hints: false,
             restore_session: true,
             restore_unsaved: true,
+            autosave: AutoSave::Off,
             rulers: Vec::new(),
             sticky_scroll: true,
             menubar: false,
@@ -670,10 +700,14 @@ impl Settings {
                     Some(n) if (1..=16).contains(&n) => s.tabsize = n as usize,
                     _ => errs.push("tabsize must be 1-16".into()),
                 },
-                ("icons", Value::String(x)) if ["auto", "nerd", "ascii"].contains(&x.as_str()) => {
+                ("icons", Value::String(x))
+                    if ["auto", "nerd", "unicode", "ascii"].contains(&x.as_str()) =>
+                {
                     s.icons = x.clone()
                 }
-                ("icons", _) => errs.push("icons must be \"auto\", \"nerd\" or \"ascii\"".into()),
+                ("icons", _) => {
+                    errs.push("icons must be \"auto\", \"nerd\", \"unicode\" or \"ascii\"".into())
+                }
                 ("syntax", Value::Bool(b)) => s.syntax = *b,
                 ("indentguides", Value::Bool(b)) => s.indent_guides = *b,
                 ("autoclose", Value::Bool(b)) => s.autoclose = *b,
@@ -683,6 +717,14 @@ impl Settings {
                 ("inlayhints", Value::Bool(b)) => s.inlay_hints = *b,
                 ("restoresession", Value::Bool(b)) => s.restore_session = *b,
                 ("restoreunsaved", Value::Bool(b)) => s.restore_unsaved = *b,
+                ("autosave", Value::String(x)) => match x.as_str() {
+                    "off" => s.autosave = AutoSave::Off,
+                    "afterDelay" => s.autosave = AutoSave::AfterDelay,
+                    "onFocusChange" => s.autosave = AutoSave::OnFocusChange,
+                    _ => errs.push(
+                        "autosave must be \"off\", \"afterDelay\" or \"onFocusChange\"".into(),
+                    ),
+                },
                 ("stickyscroll", Value::Bool(b)) => s.sticky_scroll = *b,
                 ("menubar", Value::Bool(b)) => s.menubar = *b,
                 ("softwrap", Value::Bool(b)) => s.soft_wrap = *b,

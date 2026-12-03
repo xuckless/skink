@@ -1,111 +1,108 @@
-//! Nerd Font glyphs (https://www.nerdfonts.com, glyph codepoints are public)
-//! with a plain-ASCII fallback. The font itself is the terminal's: a TUI cannot
-//! ship fonts. Ghostty, Kitty and WezTerm render these without extra setup;
-//! others need a Nerd Font (see `scripts/install-nerd-font.sh`).
-//! Set `SKINK_ICONS=ascii` (or `nerd`) to override auto-detection.
+//! Icons in three sets: Nerd Font glyphs (https://www.nerdfonts.com, glyph
+//! codepoints are public), plain Unicode symbols that any modern font has,
+//! and ASCII. The font is the terminal's: a TUI cannot ship one, so Nerd is
+//! only picked where the glyphs are known to show. `SKINK_ICONS` or the
+//! `"icons"` setting (nerd, unicode, ascii) overrides that.
 
 use std::path::Path;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum IconSet {
+    /// Needs a Nerd Font in the terminal.
     Nerd,
+    /// Symbols every modern font has.
+    Unicode,
     Ascii,
 }
 
 impl IconSet {
     pub fn auto() -> Self {
-        match std::env::var("SKINK_ICONS").as_deref() {
-            Ok("ascii" | "off" | "none") => IconSet::Ascii,
-            Ok("nerd") => IconSet::Nerd,
-            _ => {
-                // Linux virtual consoles and dumb terminals have no glyphs.
-                let term = std::env::var("TERM").unwrap_or_default();
-                if term == "linux" || term == "dumb" {
-                    IconSet::Ascii
-                } else {
-                    IconSet::Nerd
-                }
-            }
-        }
+        detect(&|k| std::env::var(k).ok(), &|| {
+            nerd_font_installed(&skink_config::font_dirs())
+        })
     }
 
-    fn pick(self, nerd: &'static str, ascii: &'static str) -> &'static str {
-        if self == IconSet::Nerd { nerd } else { ascii }
+    fn pick(self, nerd: &'static str, unicode: &'static str, ascii: &'static str) -> &'static str {
+        match self {
+            IconSet::Nerd => nerd,
+            IconSet::Unicode => unicode,
+            IconSet::Ascii => ascii,
+        }
     }
 
     pub fn folder(self, open: bool) -> &'static str {
         if open {
-            self.pick("\u{f07c}", "v")
+            self.pick("\u{f07c}", "▾", "v")
         } else {
-            self.pick("\u{f07b}", ">")
+            self.pick("\u{f07b}", "▸", ">")
         }
     }
 
     /// Powerline-style rounded pill ends and arrow separators.
     pub fn pill_left(self) -> &'static str {
-        self.pick("\u{e0b6}", "")
+        self.pick("\u{e0b6}", "", "")
     }
     pub fn pill_right(self) -> &'static str {
-        self.pick("\u{e0b4}", "")
+        self.pick("\u{e0b4}", "", "")
     }
     pub fn branch(self) -> &'static str {
-        self.pick("\u{e0a0}", "git:")
+        self.pick("\u{e0a0}", "git:", "git:")
     }
     pub fn dirty(self) -> &'static str {
-        self.pick("\u{f111}", "*")
+        self.pick("\u{f111}", "●", "*")
     }
     pub fn check(self) -> &'static str {
-        self.pick("\u{f00c}", "ok")
+        self.pick("\u{f00c}", "✓", "ok")
     }
     pub fn error(self) -> &'static str {
-        self.pick("\u{f057}", "E")
+        self.pick("\u{f057}", "✕", "E")
     }
     pub fn warning(self) -> &'static str {
-        self.pick("\u{f071}", "W")
+        self.pick("\u{f071}", "▲", "W")
     }
     pub fn info(self) -> &'static str {
-        self.pick("\u{f05a}", "i")
+        self.pick("\u{f05a}", "ℹ", "i")
     }
     /// Code actions available on this line.
     /// Debugger: a breakpoint the adapter bound (or not yet asked about).
     pub fn breakpoint(self) -> &'static str {
-        self.pick("\u{25cf}", "B")
+        self.pick("\u{25cf}", "●", "B")
     }
     /// A breakpoint with a condition or hit count.
     pub fn breakpoint_cond(self) -> &'static str {
-        self.pick("\u{25c6}", "C")
+        self.pick("\u{25c6}", "◆", "C")
     }
     /// A logpoint (logs instead of stopping).
     pub fn logpoint(self) -> &'static str {
-        self.pick("\u{25c7}", "L")
+        self.pick("\u{25c7}", "◇", "L")
     }
     /// A breakpoint the adapter could not bind.
     pub fn breakpoint_off(self) -> &'static str {
-        self.pick("\u{25cb}", "b")
+        self.pick("\u{25cb}", "○", "b")
     }
     /// The line the debugger is stopped at.
     pub fn stopped(self) -> &'static str {
-        self.pick("\u{25b6}", "@")
+        self.pick("\u{25b6}", "▶", "@")
     }
     pub fn bulb(self) -> &'static str {
-        self.pick("\u{f0eb}", "*")
+        self.pick("\u{f0eb}", "*", "*")
     }
     pub fn terminal(self) -> &'static str {
-        self.pick("\u{f120}", "$")
+        self.pick("\u{f120}", "❯", "$")
     }
     pub fn lock(self) -> &'static str {
-        self.pick("\u{f023}", "ro")
+        self.pick("\u{f023}", "ro", "ro")
     }
     /// Gutter mark of a closed fold.
     pub fn folded(self) -> &'static str {
-        self.pick("\u{25b8}", ">")
+        self.pick("\u{25b8}", "▸", ">")
     }
     /// Gutter mark of a line that starts a foldable block.
     pub fn foldable(self) -> &'static str {
-        self.pick("\u{25be}", "v")
+        self.pick("\u{25be}", "▾", "v")
     }
     pub fn guide(self) -> &'static str {
-        self.pick("\u{2502}", "|")
+        self.pick("\u{2502}", "│", "|")
     }
 
     /// Icon for a file, by name then extension.
@@ -136,13 +133,118 @@ impl IconSet {
             (_, "cpp" | "cc" | "hpp") => "\u{e61d}",
             _ => "\u{f15b}",
         };
-        self.pick(nerd, "-")
+        self.pick(nerd, "·", "-")
     }
+}
+
+/// The set to use, from the environment (`var`) and the installed fonts
+/// (`font`, only asked when the environment does not settle it).
+fn detect(var: &dyn Fn(&str) -> Option<String>, font: &dyn Fn() -> bool) -> IconSet {
+    let get = |k: &str| var(k).unwrap_or_default().to_lowercase();
+    match get("SKINK_ICONS").as_str() {
+        "ascii" | "off" | "none" => return IconSet::Ascii,
+        "unicode" => return IconSet::Unicode,
+        "nerd" => return IconSet::Nerd,
+        _ => {}
+    }
+    let (term, program) = (get("TERM"), get("TERM_PROGRAM"));
+    // Linux virtual consoles and dumb terminals have no glyphs.
+    if term == "linux" || term == "dumb" {
+        return IconSet::Ascii;
+    }
+    // Terminals with Nerd Font symbols built in.
+    let bundled = ["kitty", "ghostty", "wezterm"]
+        .iter()
+        .any(|t| term.contains(t) || program.contains(t))
+        || [
+            "KITTY_WINDOW_ID",
+            "GHOSTTY_RESOURCES_DIR",
+            "WEZTERM_EXECUTABLE",
+        ]
+        .iter()
+        .any(|k| var(k).is_some());
+    // Over SSH the fonts here are not the ones drawing, and Windows
+    // terminals do not fall back to other installed fonts.
+    let fonts_count = !cfg!(windows) && var("SSH_CONNECTION").is_none();
+    if bundled || (fonts_count && font()) {
+        IconSet::Nerd
+    } else {
+        IconSet::Unicode
+    }
+}
+
+/// Whether one of `dirs` (or a folder in it, two levels down) holds a Nerd Font.
+pub(crate) fn nerd_font_installed(dirs: &[std::path::PathBuf]) -> bool {
+    fn scan(dir: &Path, depth: usize) -> bool {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return false;
+        };
+        entries.flatten().any(|e| {
+            let name = e.file_name().to_string_lossy().to_lowercase();
+            name.contains("nerd")
+                || (depth > 0
+                    && e.file_type().is_ok_and(|t| t.is_dir())
+                    && scan(&e.path(), depth - 1))
+        })
+    }
+    dirs.iter().any(|d| scan(d, 2))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn auto_picks_nerd_only_where_the_glyphs_show() {
+        let cases: &[(&[(&str, &str)], bool, IconSet)] = &[
+            (&[("TERM", "xterm-256color")], false, IconSet::Unicode),
+            (&[("TERM", "xterm-kitty")], false, IconSet::Nerd),
+            (
+                &[("TERM", "tmux-256color"), ("KITTY_WINDOW_ID", "1")],
+                false,
+                IconSet::Nerd,
+            ),
+            (&[("TERM_PROGRAM", "WezTerm")], false, IconSet::Nerd),
+            (
+                &[("TERM_PROGRAM", "Apple_Terminal")],
+                false,
+                IconSet::Unicode,
+            ),
+            (
+                &[("TERM", "xterm-256color")],
+                true,
+                if cfg!(windows) {
+                    IconSet::Unicode
+                } else {
+                    IconSet::Nerd
+                },
+            ),
+            (
+                &[("TERM", "xterm-256color"), ("SSH_CONNECTION", "x")],
+                true,
+                IconSet::Unicode,
+            ),
+            (&[("TERM", "linux")], true, IconSet::Ascii),
+            (
+                &[("TERM", "linux"), ("SKINK_ICONS", "nerd")],
+                false,
+                IconSet::Nerd,
+            ),
+            (
+                &[("TERM", "xterm-kitty"), ("SKINK_ICONS", "unicode")],
+                true,
+                IconSet::Unicode,
+            ),
+        ];
+        for (env, font, want) in cases {
+            let var = |k: &str| {
+                env.iter()
+                    .find(|(n, _)| *n == k)
+                    .map(|(_, v)| (*v).to_owned())
+            };
+            assert_eq!(detect(&var, &|| *font), *want, "{env:?} font={font}");
+        }
+    }
 
     #[test]
     fn nerd_and_ascii() {

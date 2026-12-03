@@ -643,6 +643,7 @@ impl App {
             self.load_timeout(),
             self.script_timeout(),
             self.remote_timeout(),
+            self.autosave_timeout(),
             self.file_preview_on_screen()
                 .then(|| CHECK_EVERY.saturating_sub(self.disk_clock.elapsed())),
         ]
@@ -670,6 +671,7 @@ impl App {
         self.script_tick();
         self.remote_tick();
         self.preview_tick();
+        self.autosave_tick();
         if self.lsp_pending() {
             self.sync_lsp();
         }

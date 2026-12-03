@@ -653,7 +653,19 @@ impl App {
             });
             return;
         }
-        // The work tree changed: the tree colours and the panel follow.
+        self.git_tree_changed();
+    }
+
+    /// The document whose save commits, if a commit message is open.
+    pub(crate) fn commit_draft(&self) -> Option<crate::doc::DocId> {
+        match &self.git.draft {
+            Draft::Editing { doc, .. } => Some(*doc),
+            _ => None,
+        }
+    }
+
+    /// A file was saved: the tree colours and the panel follow.
+    pub(crate) fn git_tree_changed(&mut self) {
         self.git.tree = match std::mem::take(&mut self.git.tree) {
             TreeStatus::Ready(m) => TreeStatus::Stale(m),
             s => s,

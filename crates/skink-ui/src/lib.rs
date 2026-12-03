@@ -13,6 +13,7 @@
 mod agents;
 mod ai;
 mod aiview;
+mod autosave;
 pub mod bigfile;
 mod clip;
 mod commands;
@@ -354,6 +355,7 @@ pub struct App {
     /// This process's exit status (`:cq` cancels).
     exit: Exit,
     title: title::WindowTitle,
+    press: events::MousePress,
 }
 
 /// How the process ends: `:cq` exits 1 so git aborts the commit or rebase.
@@ -444,6 +446,7 @@ impl App {
             remote: remote_session::RemoteState::Local,
             exit: Exit::Done,
             title: title::WindowTitle::default(),
+            press: events::MousePress::None,
         }
     }
 
@@ -540,6 +543,9 @@ impl App {
     pub fn switch_to(&mut self, idx: usize) {
         if idx >= self.tabs.len() {
             return;
+        }
+        if idx != self.active && self.is_doc(self.active) {
+            self.autosave_on_leave(Some(self.active));
         }
         if matches!(self.tabs[idx], Tab::Doc(Some(_))) {
             self.sync_lsp(); // the live doc is about to be parked: flush its edits
@@ -1352,6 +1358,7 @@ impl App {
         }
         self.icons = match s.icons.as_str() {
             "nerd" => icons::IconSet::Nerd,
+            "unicode" => icons::IconSet::Unicode,
             "ascii" => icons::IconSet::Ascii,
             _ => icons::IconSet::auto(),
         };
@@ -1580,6 +1587,7 @@ impl App {
         self.expire_toasts();
         // Also here: a chatty terminal keeps the loop from ever timing out.
         self.preview_tick();
+        self.autosave_tick();
         self.poll_update();
         self.poll_terminals();
         self.finish_sudo_saves();

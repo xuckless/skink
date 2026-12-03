@@ -327,10 +327,9 @@ impl App {
         };
         let shown = (n - start).min(fit);
         let w = (area.width / shown as u16).clamp(MIN_W.min(area.width), MAX_W);
-        let close_glyph = if self.icons == icons::IconSet::Nerd {
-            " \u{00d7}"
-        } else {
-            " x"
+        let close_glyph = match self.icons {
+            icons::IconSet::Nerd | icons::IconSet::Unicode => " \u{00d7}",
+            icons::IconSet::Ascii => " x",
         };
         let mut spans: Vec<Span> = Vec::new();
         let mut x = area.x;

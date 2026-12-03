@@ -57,8 +57,8 @@ pub static KEYS: &[Key] = &[
     },
     Key {
         name: "icons",
-        kind: Kind::Enum(&["auto", "nerd", "ascii"]),
-        about: "file icons: Nerd Font glyphs or plain",
+        kind: Kind::Enum(&["auto", "nerd", "unicode", "ascii"]),
+        about: "icons: Nerd Font glyphs, plain Unicode symbols (any font) or ASCII; auto picks",
     },
     Key {
         name: "syntax",
@@ -104,6 +104,11 @@ pub static KEYS: &[Key] = &[
         name: "restoreunsaved",
         kind: Kind::Bool,
         about: "bring back unsaved edits after a crash without asking",
+    },
+    Key {
+        name: "autosave",
+        kind: Kind::Enum(&["off", "afterDelay", "onFocusChange"]),
+        about: "save changed files by themselves: a second after the last edit, or when the tab or window loses focus",
     },
     Key {
         name: "rulers",
@@ -212,9 +217,8 @@ pub fn group_of(key: &str) -> &'static str {
     match key {
         "colorscheme" | "icons" | "indentguides" | "rulers" | "colorcolumn" | "stickyscroll"
         | "inlayhints" | "menubar" => "Appearance",
-        "tabsize" | "tabstospaces" | "autoclose" | "autocomplete" | "formatonsave" | "syntax" => {
-            "Editing"
-        }
+        "tabsize" | "tabstospaces" | "autoclose" | "autocomplete" | "formatonsave" | "syntax"
+        | "autosave" => "Editing",
         "keymap" | "macoptionisalt" => "Keys",
         "gitgutter" | "inlineblame" => "Git",
         "terminal.shellintegration" | "projectenv" | "ssh.autoforward" | "remotes" => {

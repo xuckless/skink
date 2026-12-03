@@ -86,6 +86,14 @@ pub struct Editor {
     pub(crate) want_x: crate::wrap::WantX,
 }
 
+/// What one mouse selection step covers (click, double click, triple click).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unit {
+    Char,
+    Word,
+    Line,
+}
+
 /// A saved [`Editor::view`]: cursor, selection, extra cursors and scroll.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ViewState {
@@ -568,6 +576,60 @@ impl Editor {
     pub fn click(&mut self, line: usize, col: usize, extend: bool) {
         self.secondary.clear();
         self.move_to(Cursor { line, col }, extend, false);
+    }
+
+    /// The whole `unit` at a char index.
+    fn unit_span(&self, idx: usize, unit: Unit) -> (usize, usize) {
+        let c = self.cursor_at(idx);
+        match unit {
+            Unit::Char => (idx, idx),
+            Unit::Line => {
+                let start = self.idx(Cursor {
+                    line: c.line,
+                    col: 0,
+                });
+                let end = if c.line < self.last_line() {
+                    self.idx(Cursor {
+                        line: c.line + 1,
+                        col: 0,
+                    })
+                } else {
+                    self.buffer.len_chars()
+                };
+                (start, end)
+            }
+            // A run of one kind of character, inside its line. At the end
+            // of the line: the last run.
+            Unit::Word => {
+                let line_start = self.idx(Cursor {
+                    line: c.line,
+                    col: 0,
+                });
+                let line_end = line_start + self.buffer.line_len(c.line);
+                let idx = idx.min(line_end.saturating_sub(1)).max(line_start);
+                let class = |i: usize| self.buffer.char_at(i).map(Self::class);
+                let k = class(idx);
+                let (mut s, mut e) = (idx, idx);
+                while s > line_start && class(s - 1) == k {
+                    s -= 1;
+                }
+                while e < line_end && class(e) == k {
+                    e += 1;
+                }
+                (s, e)
+            }
+        }
+    }
+
+    /// Double / triple click and the drag after it: select every `unit` from
+    /// the one at `from` to the one at `to` (the cursor goes to `to`'s side).
+    pub fn select_units(&mut self, from: Cursor, to: Cursor, unit: Unit) {
+        self.secondary.clear();
+        let (a, b) = (self.idx(from), self.idx(to));
+        let ((a0, a1), (b0, b1)) = (self.unit_span(a, unit), self.unit_span(b, unit));
+        let (anchor, cursor) = if b < a { (a1, b0) } else { (a0, b1) };
+        self.move_to(self.cursor_at(anchor), false, false);
+        self.move_to(self.cursor_at(cursor), true, false);
     }
 
     fn class(c: char) -> u8 {
@@ -1581,6 +1643,52 @@ mod tests {
         assert_eq!(e.cursor.col, 7);
         e.move_word_left(false);
         assert_eq!(e.cursor.col, 4);
+    }
+
+    #[test]
+    fn select_units_covers_words_and_lines() {
+        let c = |line, col| Cursor { line, col };
+        for (name, from, to, unit, want) in [
+            ("word", c(0, 1), c(0, 1), Unit::Word, "foo_1"),
+            ("at the end of a line", c(0, 9), c(0, 9), Unit::Word, "bar"),
+            ("punctuation", c(1, 1), c(1, 1), Unit::Word, "->"),
+            (
+                "drag right by words",
+                c(0, 1),
+                c(0, 7),
+                Unit::Word,
+                "foo_1 bar",
+            ),
+            (
+                "drag left keeps the first word",
+                c(0, 7),
+                c(0, 1),
+                Unit::Word,
+                "foo_1 bar",
+            ),
+            (
+                "line with its newline",
+                c(0, 3),
+                c(0, 3),
+                Unit::Line,
+                "foo_1 bar\n",
+            ),
+            ("last line", c(1, 0), c(1, 0), Unit::Line, "x->y"),
+            (
+                "lines upwards",
+                c(1, 2),
+                c(0, 2),
+                Unit::Line,
+                "foo_1 bar\nx->y",
+            ),
+        ] {
+            let mut e = ed("foo_1 bar\nx->y");
+            e.select_units(from, to, unit);
+            assert_eq!(e.selected_text().as_deref(), Some(want), "{name}");
+        }
+        let mut e = ed("");
+        e.select_units(c(0, 0), c(0, 0), Unit::Word);
+        assert_eq!(e.selected_text(), None, "empty buffer");
     }
 
     #[test]

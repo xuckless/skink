@@ -20,4 +20,4 @@ Micro colorschemes load as they are, from `<config>/colorschemes/NAME.micro` or 
 
 ## Icons and fonts
 
-Icons are Nerd Font glyphs; the font belongs to your terminal (Ghostty, Kitty and WezTerm include Nerd Font symbols). `"icons": "ascii"` or `SKINK_ICONS=ascii` switches to plain text.
+Skink draws with your terminal's font. Icons are Nerd Font glyphs where they are sure to show (kitty, Ghostty and WezTerm include them; on Linux and macOS an installed Nerd Font is enough), plain Unicode symbols elsewhere, and ASCII on the Linux console. `"icons": "nerd"`, `"unicode"` or `"ascii"` (or `SKINK_ICONS=...`) decides for you.
