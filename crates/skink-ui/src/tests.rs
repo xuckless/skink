@@ -4168,3 +4168,39 @@ fn the_hint_bar_follows_the_focus_and_can_be_hidden() {
     );
     let _ = std::fs::remove_dir_all(&d);
 }
+
+#[test]
+fn hover_and_answers_show_rendered_markdown() {
+    let md = "Adds **two** numbers.\n\n```rust\nfn add() {}\n```\n";
+    let mut a = app("text");
+    a.intel.popup = crate::intel::Popup::Info(crate::intel::Info {
+        kind: crate::intel::InfoKind::Hover,
+        lines: Vec::new(),
+        docs: md.into(),
+    });
+    let check = |a: &mut App| {
+        let mut t = Terminal::new(TestBackend::new(90, 24)).unwrap();
+        t.draw(|f| a.render(f)).unwrap();
+        let buf = t.backend().buffer().clone();
+        let rows: Vec<String> = (0..24)
+            .map(|y| (0..90).map(|x| buf[(x, y)].symbol()).collect())
+            .collect();
+        assert!(
+            !rows.iter().any(|r| r.contains("**") || r.contains("```")),
+            "{rows:#?}"
+        );
+        // The fence is coloured: its keyword differs from its name.
+        let y = rows.iter().position(|r| r.contains("fn add()")).unwrap();
+        let x = (0..90)
+            .find(|&x| buf[(x, y as u16)].symbol() == "f")
+            .unwrap();
+        assert_ne!(buf[(x, y as u16)].fg, buf[(x + 3, y as u16)].fg);
+    };
+    check(&mut a);
+    // An answer tab follows the text as it streams in.
+    let mut a = app("text");
+    a.open_markdown_view("AI: x", "_Waiting_", crate::preview::Follow::Keep);
+    let _ = screen(&mut a, 90, 24);
+    a.update_view("AI: x", md, false);
+    check(&mut a);
+}

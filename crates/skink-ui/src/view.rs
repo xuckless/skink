@@ -1243,31 +1243,23 @@ impl App {
                     .collect();
                 frame.render_widget(Paragraph::new(lines).block(block(t.blue, title)), rect);
                 // Docs of the selected item beside the list, when there is room.
-                let doc_lines = c
+                let docs = c
                     .ranked
                     .get(c.selected)
                     .and_then(|&i| c.items[i].documentation.as_deref())
-                    .map(crate::intel::markdown_lines)
                     .unwrap_or_default();
                 let free = area.right().saturating_sub(rect.right());
-                if !doc_lines.is_empty() && free >= 24 {
-                    let dw = free.min(60);
-                    let wrapped: Vec<String> = doc_lines
-                        .iter()
-                        .flat_map(|l| wrap(l, dw.saturating_sub(4) as usize, 4))
-                        .take(14)
-                        .collect();
+                if !docs.trim().is_empty() && free >= 26 {
+                    let dw = free.min(64);
+                    let docs = crate::preview::render_popup(docs, usize::from(dw) - 4);
+                    let ls = self.rendered_rows(&docs, 16);
                     let dr = Rect {
                         x: rect.right(),
                         y: rect.y,
                         width: dw,
-                        height: (wrapped.len() as u16 + 2).min(area.bottom() - rect.y),
+                        height: (ls.len() as u16 + 2).min(area.bottom() - rect.y),
                     };
                     frame.render_widget(Clear, dr);
-                    let ls: Vec<Line> = wrapped
-                        .into_iter()
-                        .map(|l| Line::raw(format!(" {l}")))
-                        .collect();
                     frame.render_widget(
                         Paragraph::new(ls).block(block(t.comment, " docs ".into())),
                         dr,
@@ -1313,6 +1305,13 @@ impl App {
                         break;
                     }
                 }
+                if !info.docs.trim().is_empty() {
+                    if !rows.is_empty() {
+                        rows.push(Line::default());
+                    }
+                    let docs = crate::preview::render_popup(&info.docs, max_w - 2);
+                    rows.extend(self.rendered_rows(&docs, 20));
+                }
                 let w = rows.iter().map(Line::width).max().unwrap_or(10) as u16 + 3;
                 let h = rows.len() as u16 + 2;
                 let (color, title) = match &info.kind {
@@ -1327,6 +1326,53 @@ impl App {
                 frame.render_widget(Paragraph::new(rows).block(block(color, title)), rect);
             }
         }
+    }
+
+    /// Rendered Markdown as popup rows, at most `max` of them.
+    fn rendered_rows(&self, r: &crate::preview::Rendered, max: usize) -> Vec<Line<'static>> {
+        let t = &self.theme;
+        let code = Style::new().bg(t.c(t.code_bg()));
+        let total = r.text.lines().count();
+        let mut rows: Vec<Line> = r
+            .text
+            .lines()
+            .enumerate()
+            .take(max)
+            .map(|(n, text)| {
+                let from = match r.kinds[n] {
+                    crate::preview::LineKind::Code { from } => from,
+                    crate::preview::LineKind::Text => usize::MAX,
+                };
+                let chars: Vec<char> = text.chars().collect();
+                let mut out = vec![Span::raw(" ")];
+                let mut push = |a: usize, b: usize, style: Style| {
+                    let (a, b) = (a.min(chars.len()), b.min(chars.len()));
+                    if a < b {
+                        let style = if a >= from { code.patch(style) } else { style };
+                        out.push(Span::styled(chars[a..b].iter().collect::<String>(), style));
+                    }
+                };
+                // Cut at the panel's edge too, so each piece is inside or out.
+                let mut at = 0;
+                for s in &r.spans[n] {
+                    let start = s.start.max(at);
+                    for (a, b) in [(at, start.min(from)), (from.max(at), start)] {
+                        push(a, b, Style::new());
+                    }
+                    push(start, s.end, t.hl_style(s.hl));
+                    at = s.end.max(at);
+                }
+                for (a, b) in [(at, from), (from.max(at), chars.len())] {
+                    push(a, b, Style::new());
+                }
+                Line::from(out)
+            })
+            .collect();
+        if total > max {
+            rows.pop();
+            rows.push(Line::styled(" …", Style::new().fg(t.c(t.comment))));
+        }
+        rows
     }
 
     // ---- overlays ----------------------------------------------------------------

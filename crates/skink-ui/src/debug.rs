@@ -683,6 +683,7 @@ impl App {
                     self.intel.popup = crate::intel::Popup::Info(crate::intel::Info {
                         kind: crate::intel::InfoKind::Hover,
                         lines,
+                        docs: String::new(),
                     });
                 }
                 Notice::Ended => {

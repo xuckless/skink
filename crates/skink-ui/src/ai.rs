@@ -15,6 +15,9 @@
 //! [`AskBox`] (the prompt box), [`Stage`] (one request before its turn runs),
 //! [`PanelSession`] (the panel's session).
 
+use crate::doc::DocKind;
+use crate::help::md_escape;
+use crate::preview::{self, Follow, RenderState};
 use crate::{
     App,
     doc::DocId,
@@ -977,7 +980,7 @@ impl App {
         }
         if let Work::Ask { title, .. } = &work {
             let here = self.active;
-            self.open_view(title, "_Waiting for the agent..._");
+            self.open_markdown_view(title, "_Waiting for the agent..._", Follow::Keep);
             self.switch_to(here);
         }
         self.snapshot_buffers();
@@ -1927,7 +1930,7 @@ impl App {
         if show {
             let here_is_panel = self.doc.editor.buffer.title().as_deref() == Some(PANEL_TITLE);
             if !here_is_panel {
-                self.open_view(PANEL_TITLE, &text);
+                self.open_markdown_view(PANEL_TITLE, &text, Follow::End);
             }
         }
         self.update_view(PANEL_TITLE, &text, true);
@@ -1945,6 +1948,12 @@ impl App {
         };
         if let Some(d) = self.doc_at_mut(i) {
             d.replace_view(title, text);
+            if let DocKind::Preview(p) = &mut d.kind
+                && let preview::Source::Text { md, .. } = &mut p.source
+            {
+                text.clone_into(md);
+                p.state = RenderState::Stale;
+            }
             if follow {
                 d.editor.move_file_end(false);
             }
@@ -2090,18 +2099,27 @@ fn panel_text(p: &Panel, conn: &Conn) -> String {
     for e in &p.transcript {
         match e {
             Entry::User(t) => {
-                out.push_str("▍ You\n");
-                out.push_str(t);
+                out.push_str("#### You\n\n");
+                // Lines stay lines.
+                out.push_str(&t.replace('\n', "  \n"));
                 out.push_str("\n\n");
             }
             Entry::Agent(t) => {
-                out.push_str("▍ Agent\n");
+                out.push_str("#### Agent\n\n");
                 out.push_str(t.trim_end());
+                // A code block still being written ends here for now.
+                let fences = t.lines().filter(|l| l.trim_start().starts_with("```"));
+                if fences.count() % 2 == 1 {
+                    out.push_str("\n```");
+                }
                 out.push_str("\n\n");
             }
             Entry::Thought(t) => {
                 let short: String = t.trim().chars().take(400).collect();
-                out.push_str(&format!("  (thinking) {}\n\n", short.replace('\n', " ")));
+                out.push_str(&format!(
+                    "> thinking: {}\n\n",
+                    md_escape(&short.replace('\n', " "))
+                ));
             }
             Entry::Tool(t) => {
                 let mark = match t.status {
@@ -2110,26 +2128,26 @@ fn panel_text(p: &Panel, conn: &Conn) -> String {
                     ToolStatus::Completed => "●",
                     ToolStatus::Failed => "✗",
                 };
-                out.push_str(&format!("  {mark} {}\n", t.title));
+                out.push_str(&format!("{mark} {}  \n", md_escape(&t.title)));
                 for l in &t.locations {
-                    out.push_str(&format!("      {}\n", l.path.display()));
+                    out.push_str(&format!("- {}\n", md_escape(&l.path.display().to_string())));
                 }
                 out.push('\n');
             }
             Entry::Plan(entries) => {
-                out.push_str("  Plan\n");
+                out.push_str("**Plan**\n\n");
                 for e in entries {
                     let mark = match e.status {
                         PlanStatus::Pending => "[ ]",
-                        PlanStatus::InProgress => "[~]",
+                        PlanStatus::InProgress => "[ ] (now)",
                         PlanStatus::Completed => "[x]",
                     };
-                    out.push_str(&format!("  {mark} {}\n", e.content));
+                    out.push_str(&format!("- {mark} {}\n", md_escape(&e.content)));
                 }
                 out.push('\n');
             }
             Entry::Note(t) => {
-                out.push_str(&format!("  — {t}\n\n"));
+                out.push_str(&format!("— {}\n\n", md_escape(t).replace('\n', "  \n")));
             }
         }
     }
@@ -2140,7 +2158,7 @@ fn panel_text(p: &Panel, conn: &Conn) -> String {
         (_, Conn::Failed(m)) => format!("agent unavailable: {m}"),
         _ => "ready".into(),
     };
-    out.push_str(&format!("── {status}\n"));
+    out.push_str(&format!("---\n\n{}\n", md_escape(&status)));
     out
 }
 

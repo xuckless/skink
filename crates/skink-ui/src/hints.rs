@@ -99,6 +99,12 @@ const MARKDOWN: Hints = &[
     (Is("Enter"), "open link"),
     (Act("Find"), "find"),
 ];
+const ANSWER: Hints = &[
+    (Act("AiPrompt"), "ask"),
+    (Act("Copy"), "copy"),
+    (Is("Tab"), "next link"),
+    (Act("Quit"), "close"),
+];
 const IMAGE: Hints = &[
     (Is("+ -"), "zoom"),
     (Is("0"), "fit"),
@@ -168,6 +174,7 @@ impl App {
         match &self.doc.kind {
             DocKind::Preview(p) => match (&p.source, &p.kind) {
                 (preview::Source::Help(_), _) => HELP,
+                (preview::Source::Text { .. }, _) => ANSWER,
                 (_, preview::PreviewKind::Markdown(_)) => MARKDOWN,
                 (_, preview::PreviewKind::Svg(_)) => IMAGE,
             },

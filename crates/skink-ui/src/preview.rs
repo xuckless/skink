@@ -26,6 +26,15 @@ pub enum Source {
     File(PathBuf),
     /// The help pages (`:help`).
     Help(crate::help::HelpNav),
+    /// Text in memory (an AI answer, the agent panel).
+    Text { md: String, then: Follow },
+}
+
+/// Where the cursor goes when the text changes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Follow {
+    Keep,
+    End,
 }
 
 pub enum PreviewKind {
@@ -45,8 +54,8 @@ pub enum RenderState {
 /// Which version of its source a preview shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SourceRev {
-    /// A help page: changes only when the tab moves to another page.
-    Help,
+    /// Help and text in memory: whoever changes it marks it stale.
+    Memory,
     /// The source is open in a tab: that buffer's revision.
     Buffer(u64),
     /// The source is only on disk.
@@ -314,6 +323,12 @@ pub fn render_markdown(src: &str, width: u16) -> Rendered {
         links: r.links,
         line_map: r.line_map,
     }
+}
+
+/// Render `md` for a popup: no wider than its own lines need.
+pub fn render_popup(md: &str, max: usize) -> Rendered {
+    let natural = md.lines().map(|l| l.chars().count()).max().unwrap_or(0);
+    render_markdown(md, (natural + 4).min(max) as u16)
 }
 
 /// Split `s` into lines of at most `w` chars, at spaces where it can.
@@ -1026,7 +1041,7 @@ impl App {
     pub(crate) fn toggle_preview(&mut self) {
         if let DocKind::Preview(p) = &self.doc.kind {
             let Source::File(src) = p.source.clone() else {
-                self.doc.editor.message = Some("Help has no source file".into());
+                self.doc.editor.message = Some("This tab has no source file".into());
                 return;
             };
             match self.find_doc(|d| d.canon.as_ref() == Some(&src)) {
@@ -1077,7 +1092,7 @@ impl App {
             return;
         };
         let (rev, doc) = match &p.source {
-            Source::Help(_) => (SourceRev::Help, None),
+            Source::Help(_) | Source::Text { .. } => (SourceRev::Memory, None),
             // The source text: the open tab (live edits), else the file on disk.
             Source::File(src) => match self
                 .find_doc(|d| d.canon.as_ref() == Some(src))
@@ -1096,6 +1111,7 @@ impl App {
         }
         let data = match (&p.source, doc) {
             (Source::Help(nav), _) => self.help_source(nav).into_bytes(),
+            (Source::Text { md, .. }, _) => md.clone().into_bytes(),
             (Source::File(_), Some(d)) => d.editor.buffer.text().into_bytes(),
             (Source::File(src), None) => match std::fs::read(src) {
                 Ok(b) => b,
@@ -1105,6 +1121,10 @@ impl App {
         let title = self.doc.editor.buffer.title().unwrap_or_default();
         let DocKind::Preview(p) = &mut self.doc.kind else {
             return;
+        };
+        let follow = match p.source {
+            Source::Text { then, .. } => then,
+            Source::Help(_) | Source::File(_) => Follow::Keep,
         };
         match &mut p.kind {
             PreviewKind::Markdown(r) => {
@@ -1123,6 +1143,7 @@ impl App {
                         ed.goto(Some(t + 1), Some(1));
                         ed.scroll = t;
                     }
+                    None if follow == Follow::End => ed.move_file_end(false),
                     None => {
                         ed.goto(Some(line + 1), Some(1));
                         ed.scroll = scroll;
@@ -1137,6 +1158,20 @@ impl App {
             p.state = RenderState::Fresh { rev, width };
         }
         self.preview_sync = PreviewSync::Done;
+    }
+
+    /// Show Markdown in a read-only tab `title`, rendered.
+    pub(crate) fn open_markdown_view(&mut self, title: &str, md: &str, then: Follow) {
+        self.open_view(title, md);
+        self.doc.kind = DocKind::Preview(Box::new(Preview {
+            source: Source::Text {
+                md: md.to_owned(),
+                then,
+            },
+            kind: PreviewKind::Markdown(Rendered::default()),
+            state: RenderState::Stale,
+        }));
+        self.doc.syntax = None;
     }
 
     /// Whether a pane on screen previews a file (it follows the disk, so the
@@ -1210,7 +1245,7 @@ impl App {
                         Some(t) => self.help_go(crate::help::HelpPage::Topic(t.id)),
                         None => self.doc.editor.message = Some(format!("No help page {url}")),
                     },
-                    Source::Help(_) => self.open_link(&url, None),
+                    Source::Help(_) | Source::Text { .. } => self.open_link(&url, None),
                     Source::File(f) => {
                         let base = f.parent().map(std::path::Path::to_path_buf);
                         self.open_link(&url, base.as_deref());

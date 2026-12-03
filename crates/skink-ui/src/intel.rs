@@ -48,6 +48,8 @@ pub enum Resolving {
 pub struct Info {
     pub kind: InfoKind,
     pub lines: Vec<String>,
+    /// Markdown shown under `lines`.
+    pub docs: String,
 }
 
 pub enum InfoKind {
@@ -224,27 +226,6 @@ fn map_byte(p: usize, e: &ByteEdit, is_end: bool) -> usize {
     }
 }
 
-/// Markdown from a server, as display lines: fences dropped (their content
-/// kept), headings and emphasis markers stripped.
-pub fn markdown_lines(md: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    for line in md.lines() {
-        let t = line.trim_end();
-        if t.trim_start().starts_with("```") {
-            continue;
-        }
-        let t = t.trim_start_matches('#').trim_start();
-        out.push(t.replace("**", "").replace('`', ""));
-    }
-    while out.last().is_some_and(String::is_empty) {
-        out.pop();
-    }
-    while out.first().is_some_and(String::is_empty) {
-        out.remove(0);
-    }
-    out
-}
-
 impl App {
     // ---- asking ------------------------------------------------------------
 
@@ -361,10 +342,11 @@ impl App {
         match (want, a) {
             (Want::Completion(t), Answer::Completion(items)) => self.show_completion(items, t),
             (Want::Hover, Answer::Hover(h)) => match h {
-                Some(h) if !markdown_lines(&h.text).is_empty() => {
+                Some(h) if !h.text.trim().is_empty() => {
                     self.intel.popup = Popup::Info(Info {
                         kind: InfoKind::Hover,
-                        lines: markdown_lines(&h.text),
+                        lines: Vec::new(),
+                        docs: h.text,
                     });
                 }
                 _ => self.doc.editor.message = Some("No information here".into()),
@@ -707,20 +689,15 @@ impl App {
                 let s = sig.label[..b].chars().count();
                 Some((s, s + p.label.chars().count()))
             });
-        let mut lines = vec![sig.label.clone()];
-        if let Some(d) = &sig.documentation {
-            let d = markdown_lines(d);
-            if !d.is_empty() {
-                lines.push(String::new());
-                lines.extend(d.into_iter().take(6));
-            }
-        }
+        let lines = vec![sig.label.clone()];
+        let docs = sig.documentation.clone().unwrap_or_default();
         if matches!(self.intel.popup, Popup::Completion(_)) {
             return; // the completion list wins the space
         }
         self.intel.popup = Popup::Info(Info {
             kind: InfoKind::Signature { active },
             lines,
+            docs,
         });
     }
 
@@ -784,6 +761,7 @@ impl App {
                 title: format!("{}:{}", rel.display(), l.line() + 1),
             },
             lines,
+            docs: String::new(),
         });
     }
 
