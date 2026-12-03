@@ -1983,6 +1983,8 @@ fn previews_follow_the_file_on_disk_without_input() {
 
 /// Draw until no picture is loading (10 s at most).
 fn pictures_drawn(a: &mut App, w: u16, h: u16) -> ratatui::buffer::Buffer {
+    // The colours must not depend on the terminal running the tests.
+    a.theme = crate::theme::Theme::tokyo_night(true);
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     let mut t = Terminal::new(TestBackend::new(w, h)).unwrap();
     loop {
