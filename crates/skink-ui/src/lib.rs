@@ -634,6 +634,30 @@ impl App {
         self.script_event(script::Event::Open);
     }
 
+    /// The further paths of the command line: files open as tabs behind the
+    /// first one, directories join the file tree.
+    pub fn open_also(&mut self, locs: &[skink_core::Location]) {
+        let first = self.active;
+        for l in locs {
+            if l.path.is_dir() {
+                self.add_root(&l.path.to_string_lossy());
+                continue;
+            }
+            if !l.path.exists() {
+                self.add_doc(Editor::new(Buffer::new_file(&l.path)), false);
+                continue;
+            }
+            self.open_path(&l.path);
+            match &mut self.doc.load {
+                bigfile::Load::Loading { goto, .. } => *goto = (l.line, l.col),
+                _ => self.doc.editor.goto(l.line, l.col),
+            }
+        }
+        if !locs.is_empty() {
+            self.switch_to(first);
+        }
+    }
+
     /// Open a file in a tab, or select its tab if it is already open.
     pub fn open_path(&mut self, path: &Path) {
         let canon = doc::canonical(path);

@@ -17,6 +17,10 @@ skink-syntax = { version = "1.1.3", path = "../skink-syntax" }
 skink-term = { version = "1.1.3", path = "../skink-term" }
 skink-ui = { version = "1.1.3", path = "../skink-ui" }
 
+[target.'cfg(unix)'.dependencies]
+# dup2: after `cmd | skink -` keys come from the terminal again (safe API).
+rustix = { version = "1.1.6", default-features = false, features = ["std", "stdio"] }
+
 [features]
 # Every grammar built in, including the ones that ship as packages by
 # default (Zig, HTML, CSS, Lua, Make, INI, Diff, XML, Dart, C, C++, Java,

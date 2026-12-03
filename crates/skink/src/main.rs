@@ -1,16 +1,18 @@
 use skink_config::Keymap;
-use skink_core::{Buffer, Editor, parse_location};
+use skink_core::{Buffer, Editor, Location, parse_location};
 use skink_host::HostEndpoint;
 use skink_ui::lean::{self, HandOff, LaunchMode, ModeFlag};
 use skink_ui::{App, Exit, run, update};
 use std::{path::Path, process::ExitCode};
 
-const USAGE: &str = "usage: skink [--version] [--scratch|--project] [path[:line[:col]]]
+const USAGE: &str = "usage: skink [--version] [--scratch|--project] [path[:line[:col]] ...]
+       COMMAND | skink -                         (edit what COMMAND printed)
        skink --upgrade [--check] [--version X]   (also: skink upgrade ...)
        skink ssh [user@]host[:port][:path] | NAME   (edit on another machine)
        skink --install NAME|owner/repo[/package][@tag]|DIR|. [-y]   (packages)
        skink --uninstall NAME | --list | --search TEXT | --update-packages
-  path may be a file or a directory; no path inside a project restores
+  path may be a file or a directory (several open as tabs; further
+  directories join the file tree); no path inside a project restores
   its last session.
   Files git or other tools hand their editor (COMMIT_EDITMSG, rebase lists,
   temp files) open lean: one buffer, Ctrl-Q done, :cq cancels (exit 1).
@@ -78,7 +80,7 @@ fn main() -> ExitCode {
         println!("{} {}", skink_ui::ssh::HELLO, env!("CARGO_PKG_VERSION"));
         return ExitCode::SUCCESS;
     }
-    let mut target = None;
+    let mut targets: Vec<String> = Vec::new();
     let mut exit_after_first_frame = false;
     let mut flag = ModeFlag::Auto;
     let mut remote_token = None;
@@ -117,27 +119,45 @@ fn main() -> ExitCode {
                 eprintln!("skink: unknown option {a}\n{USAGE}");
                 return ExitCode::from(2);
             }
-            _ if target.is_some() => {
-                eprintln!("skink: only one path is supported yet\n{USAGE}");
-                return ExitCode::from(2);
-            }
-            _ => target = Some(arg),
+            _ => targets.push(arg),
         }
     }
 
     if let Some((a, b)) = compare {
-        if target.is_some() {
+        if !targets.is_empty() {
             eprintln!("skink: --diff takes exactly two files\n{USAGE}");
             return ExitCode::from(2);
         }
         return compare_files(Path::new(&a), Path::new(&b), exit_after_first_frame);
     }
-    let no_args = target.is_none();
-    let loc = target.as_deref().map(|a| parse_location(a, Path::exists));
+    // `-`, or a pipe with no path: the piped text is the first tab. `--remote`
+    // and the start-up measurement may run with anything on stdin.
+    let dash = targets.iter().any(|t| t == "-");
+    targets.retain(|t| t != "-");
+    let piped = if dash || (targets.is_empty() && remote_token.is_none() && !exit_after_first_frame)
+    {
+        match read_piped(dash) {
+            Ok(text) => text,
+            Err(e) => {
+                eprintln!("skink: reading standard input: {e}");
+                return ExitCode::FAILURE;
+            }
+        }
+    } else {
+        None
+    };
+    let no_args = targets.is_empty() && piped.is_none();
+    let mut locs = targets.iter().map(|a| parse_location(a, Path::exists));
+    let loc = match piped {
+        Some(_) => None,
+        None => locs.next(),
+    };
+    let also: Vec<Location> = locs.collect();
     let file = loc.as_ref().filter(|l| !l.path.is_dir());
     // A file for another tool (git, Ctrl-G in Claude Code / Codex, crontab)
     // opens lean: one buffer, no project services.
     let mode = match file {
+        Some(_) if !also.is_empty() && flag == ModeFlag::Auto => LaunchMode::Project,
         Some(l) => lean::detect(flag, Some(&l.path)),
         None if no_args => lean::detect(flag, None),
         None => LaunchMode::Project,
@@ -148,7 +168,16 @@ fn main() -> ExitCode {
     {
         match lean::hand_off(&l.path, l.line, l.col, &mode) {
             HandOff::NotNested => {}
-            HandOff::Finished(e) => return exit_code(e),
+            HandOff::Finished(e) => {
+                for l in also.iter().filter(|l| !l.path.is_dir()) {
+                    if let HandOff::Unreachable(why) = lean::hand_off(&l.path, l.line, l.col, &mode)
+                    {
+                        eprintln!("skink: {}: {why}", l.path.display());
+                        return ExitCode::FAILURE;
+                    }
+                }
+                return exit_code(e);
+            }
             HandOff::Unreachable(why) => {
                 eprintln!("skink: the Skink window did not take the file ({why}); opening it here");
             }
@@ -160,7 +189,13 @@ fn main() -> ExitCode {
     // A big file loads after the first frame, so the window opens at once.
     let mut background = None;
     let (mut editor, goto, is_file) = match loc {
-        None => (Editor::new(Buffer::empty()), None, false),
+        None => {
+            let mut ed = Editor::new(Buffer::empty());
+            if let Some(text) = &piped {
+                ed.set_text(text);
+            }
+            (ed, None, false)
+        }
         Some(loc) => {
             if loc.path.is_dir() {
                 // A directory opens the file tree beside an empty buffer.
@@ -218,6 +253,7 @@ fn main() -> ExitCode {
     if no_args && !lean_mode && !exit_after_first_frame {
         app.start_session_here();
     }
+    let is_file = is_file || also.iter().any(|l| !l.path.is_dir());
     if is_file && !lean_mode && !exit_after_first_frame {
         app.request_lsp();
     }
@@ -230,6 +266,7 @@ fn main() -> ExitCode {
     if launched_file && !exit_after_first_frame {
         app.launched_with_file();
     }
+    app.open_also(&also);
     if let Some(t) = remote_token {
         app.set_remote(t);
     }
@@ -240,6 +277,27 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// All of standard input, when something is piped in (always for `-`; an
+/// empty pipe without it is just "no text", e.g. stdin from /dev/null).
+/// Afterwards stdin is the terminal again, where keys are read from.
+fn read_piped(dash: bool) -> std::io::Result<Option<String>> {
+    use std::io::{IsTerminal, Read};
+    if std::io::stdin().is_terminal() {
+        return match dash {
+            true => Err(std::io::Error::other("nothing is piped in")),
+            false => Ok(None),
+        };
+    }
+    let mut bytes = Vec::new();
+    std::io::stdin().lock().read_to_end(&mut bytes)?;
+    #[cfg(unix)]
+    if std::io::stdout().is_terminal() {
+        rustix::stdio::dup2_stdin(std::io::stdout())?;
+    }
+    let text = String::from_utf8_lossy(&bytes).into_owned();
+    Ok((dash || !text.is_empty()).then_some(text))
 }
 
 /// `skink --diff A B` (also `git difftool`): one comparison tab, no session.

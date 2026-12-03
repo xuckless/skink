@@ -7,6 +7,8 @@ Everything opens as a tab: files, help, command output, git views, settings and 
 | Command | Opens |
 |---|---|
 | `skink FILE[:LINE[:COL]]` | a file, at a position |
+| `skink A B …` | each file in its own tab; a second folder joins the file tree |
+| `COMMAND \| skink -` | what COMMAND printed, in a new tab (the `-` may be left out) |
 | `skink DIR` | a folder: file tree and an empty buffer |
 | `skink` | inside a project: your last session; elsewhere a scratch buffer |
 

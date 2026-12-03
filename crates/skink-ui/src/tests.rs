@@ -3895,3 +3895,33 @@ fn window_title_names_the_tab_and_the_project() {
     assert_eq!(a.window_title(), "● main.rs — myproj");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn further_command_line_paths_open_behind_the_first() {
+    let d = disk_dir("also");
+    std::fs::write(d.join("b.txt"), "1\n2\n3\n").unwrap();
+    let mut a = app("first");
+    a.open_also(&[
+        skink_core::Location {
+            path: d.join("b.txt"),
+            line: Some(3),
+            col: None,
+        },
+        skink_core::Location {
+            path: d.join("new.txt"),
+            line: None,
+            col: None,
+        },
+    ]);
+    assert_eq!(
+        a.doc.editor.buffer.text(),
+        "first",
+        "the first tab stays selected"
+    );
+    assert_eq!(a.tabs.len(), 3);
+    a.switch_to(1);
+    assert_eq!(a.doc.editor.cursor.line, 2);
+    a.switch_to(2);
+    assert_eq!(a.doc.title(), "new.txt");
+    std::fs::remove_dir_all(&d).unwrap();
+}
