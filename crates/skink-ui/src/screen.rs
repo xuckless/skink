@@ -306,7 +306,7 @@ impl App {
         gutter: usize,
         rows: &[usize],
     ) {
-        let Some(r) = self.markdown_preview() else {
+        let Some(r) = self.rendered_preview() else {
             return;
         };
         let x = area.x + gutter as u16;

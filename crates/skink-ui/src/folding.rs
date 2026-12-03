@@ -1,6 +1,8 @@
 //! Folding, sticky scroll and rulers in the editor view.
 
 use crate::App;
+use crate::doc::DocKind;
+use crate::preview::PreviewKind;
 use ratatui::{
     Frame,
     layout::{Position, Rect},
@@ -17,10 +19,19 @@ impl App {
     /// Headers of the blocks the top of the view is inside, outermost
     /// first, as pinned at the top. They never cover the cursor's row.
     pub(crate) fn sticky_lines(&self, rows: &[usize], height: usize) -> Vec<usize> {
-        if !self.settings.sticky_scroll
-            || rows.first().is_none_or(|&l| l == 0)
-            || self.markdown_preview().is_some()
-        {
+        if rows.first().is_none_or(|&l| l == 0) {
+            return Vec::new();
+        }
+        if let DocKind::Preview(p) = &self.doc.kind {
+            // A table's column names stay.
+            return match p.kind {
+                PreviewKind::Table(_) if height > 2 && self.doc.editor.cursor.line != rows[0] => {
+                    vec![0]
+                }
+                _ => Vec::new(),
+            };
+        }
+        if !self.settings.sticky_scroll {
             return Vec::new();
         }
         let buf = &self.doc.editor.buffer;
@@ -91,6 +102,7 @@ impl App {
     ) {
         let t = &self.theme;
         let ed = &self.doc.editor;
+        let page = self.rendered_preview().is_some();
         let width = (area.width as usize).saturating_sub(gutter);
         for (j, (&line, hl)) in sticky.iter().zip(&syntax).enumerate() {
             let bg = t.bg_dark;
@@ -108,8 +120,12 @@ impl App {
                 tab: ed.tab_width,
             };
             let text = ed.buffer.line_text(line);
+            let number = match page {
+                true => String::new(),
+                false => (line + 1).to_string(),
+            };
             let mut row = vec![Span::styled(
-                format!(" {:>w$} ", line + 1, w = gutter - 2),
+                format!(" {number:>w$} ", w = gutter - 2),
                 Style::new().fg(t.c(t.line_nr)).bg(t.c(bg)),
             )];
             row.extend(crate::text::spans(&text, hscroll, width, &ls));

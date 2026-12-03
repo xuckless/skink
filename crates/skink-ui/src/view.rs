@@ -76,7 +76,7 @@ impl App {
     pub(crate) fn gutter_width(&self) -> usize {
         // Rendered Markdown (previews, help) reads like a page: a margin,
         // no line numbers or signs.
-        if self.markdown_preview().is_some() {
+        if self.rendered_preview().is_some() {
             return 2;
         }
         self.doc.editor.buffer.len_lines().to_string().len() + 2
@@ -626,7 +626,7 @@ impl App {
         let gutter = self.gutter_width();
         let width = (area.width as usize).saturating_sub(gutter);
         let focused = self.editor_focused() && matches!(self.overlay, Overlay::None);
-        let page = self.markdown_preview().is_some();
+        let page = self.rendered_preview().is_some();
         let show_guides = self.doc_settings().indent_guides && !page;
         let wrap = self.wrap_for(width, page);
         self.doc.editor.set_wrap(wrap);
@@ -841,7 +841,7 @@ impl App {
                 ]
             };
             row.extend(crate::text::spans_until(&text, rh, width, until, &ls));
-            if let Some(md) = self.markdown_preview() {
+            if let Some(md) = self.rendered_preview() {
                 for l in md.links.iter().filter(|l| l.line == i) {
                     let at = |col| {
                         let x = crate::text::display_col(&text, col, tab);
@@ -1113,7 +1113,7 @@ impl App {
         if let Some(styles) = self.git_view_styles(first, last) {
             return styles;
         }
-        if let Some(r) = self.markdown_preview() {
+        if let Some(r) = self.rendered_preview() {
             let theme = self.theme;
             let code = Style::new().bg(theme.c(theme.code_bg()));
             let buf = &self.doc.editor.buffer;

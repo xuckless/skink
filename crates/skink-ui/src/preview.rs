@@ -1,6 +1,7 @@
 //! Live previews of the active file in a tab of their own: rendered Markdown
 //! (headings, emphasis, lists, task lists, quotes, tables, rules, links,
-//! syntax-coloured code fences and local images) and image files.
+//! syntax-coloured code fences and local images), CSV tables, JSON trees and
+//! image files.
 //!
 //! A preview is a read-only document whose text is the rendered output; its
 //! colours come from the renderer instead of tree-sitter. Lines that hold an
@@ -40,6 +41,9 @@ pub enum Follow {
 
 pub enum PreviewKind {
     Markdown(Rendered),
+    /// CSV and TSV.
+    Table(Rendered),
+    Json(JsonTree),
     Image(ImageView),
 }
 
@@ -1112,12 +1116,20 @@ fn kind_for(path: &std::path::Path) -> Option<PreviewKind> {
     let ext = path.extension()?.to_str()?.to_ascii_lowercase();
     match ext.as_str() {
         "md" | "markdown" | "mkd" => Some(PreviewKind::Markdown(Rendered::default())),
+        "csv" | "tsv" => Some(PreviewKind::Table(Rendered::default())),
+        "json" | "jsonc" | "json5" | "jsonl" | "ndjson" | "geojson" => {
+            Some(PreviewKind::Json(JsonTree::new()))
+        }
         "svg" | "png" | "jpg" | "jpeg" | "webp" => Some(PreviewKind::Image(ImageView::new())),
         _ => None,
     }
 }
 
+use crate::jsontree::{Act, JsonTree};
 use crate::{App, doc::DocKind};
+
+/// Larger files are not laid out as a table or tree.
+const MAX_TEXT: u64 = 32 << 20;
 
 impl App {
     /// `:preview`: open (or select) the live preview of the current Markdown
@@ -1139,7 +1151,8 @@ impl App {
             return;
         }
         let Some(src) = self.doc.canon.clone() else {
-            self.doc.editor.message = Some("Preview needs a Markdown or image file".into());
+            self.doc.editor.message =
+                Some("Preview needs a Markdown, CSV, JSON or image file".into());
             return;
         };
         self.open_preview(src);
@@ -1148,7 +1161,8 @@ impl App {
     /// Open (or select) the preview of `src`.
     pub(crate) fn open_preview(&mut self, src: PathBuf) {
         let Some(kind) = kind_for(&src) else {
-            self.doc.editor.message = Some("Preview works for Markdown (.md) and images".into());
+            self.doc.editor.message =
+                Some("Preview works for Markdown, CSV, JSON and images".into());
             return;
         };
         let existing = self.find_doc(
@@ -1187,6 +1201,16 @@ impl App {
         let DocKind::Preview(p) = &self.doc.kind else {
             return;
         };
+        if let PreviewKind::Table(_) = p.kind
+            && self.doc.editor.scroll == self.doc.editor.cursor.line
+        {
+            // The column names cover the top row: not the cursor's.
+            let ed = &mut self.doc.editor;
+            ed.scroll = ed.scroll.saturating_sub(1);
+        }
+        let DocKind::Preview(p) = &self.doc.kind else {
+            return;
+        };
         let (rev, doc) = match &p.source {
             Source::Help(_) | Source::Text { .. } => (SourceRev::Memory, None),
             // The source text: the open tab (live edits), else the file on disk.
@@ -1207,13 +1231,13 @@ impl App {
                 .pictures
                 .iter()
                 .any(|s| skink_core::DiskStamp::of(&s.path) != Some(s.loaded.stamp)),
-            PreviewKind::Image(_) => false,
+            PreviewKind::Table(_) | PreviewKind::Json(_) | PreviewKind::Image(_) => false,
         };
         let fresh = match p.state {
             RenderState::Stale => false,
             RenderState::Fresh { rev: r, width: w } => {
-                // An image file is read the same at any width.
-                r == rev && (w == width || matches!(p.kind, PreviewKind::Image(_)))
+                // Only Markdown is laid out for the width.
+                r == rev && (w == width || !matches!(p.kind, PreviewKind::Markdown(_)))
             }
         };
         if fresh && !pictures_changed {
@@ -1226,6 +1250,16 @@ impl App {
             Source::File(f) => f.parent().map(std::path::Path::to_path_buf),
             Source::Help(_) | Source::Text { .. } => None,
         };
+        let too_large = doc.is_some_and(|d| d.editor.buffer.len_bytes() as u64 > MAX_TEXT);
+        if too_large && matches!(p.kind, PreviewKind::Table(_) | PreviewKind::Json(_)) {
+            let title = self.doc.editor.buffer.title().unwrap_or_default();
+            self.doc
+                .replace_view(&title, "The file is too large to preview");
+            if let DocKind::Preview(p) = &mut self.doc.kind {
+                p.state = RenderState::Fresh { rev, width };
+            }
+            return;
+        }
         let data = match (&p.source, doc) {
             (Source::Help(nav), _) => self.help_source(nav).into_bytes(),
             (Source::Text { md, .. }, _) => md.clone().into_bytes(),
@@ -1243,7 +1277,8 @@ impl App {
             Source::Text { then, .. } => then,
             Source::Help(_) | Source::File(_) => Follow::Keep,
         };
-        match &mut p.kind {
+        let prose = matches!(p.kind, PreviewKind::Markdown(_));
+        let page = match &mut p.kind {
             PreviewKind::Markdown(r) => {
                 let look = Look {
                     width: width.saturating_sub(4),
@@ -1256,26 +1291,16 @@ impl App {
                     }),
                 };
                 *r = render(&String::from_utf8_lossy(&data), look);
-                let (line, scroll) = (self.doc.editor.cursor.line, self.doc.editor.scroll);
-                let rendered = r.text.clone();
-                let target = match self.preview_sync {
-                    PreviewSync::ToSourceLine(l) => Some(r.preview_line(l)),
-                    PreviewSync::Done => None,
-                };
-                self.doc.replace_view(&title, &rendered);
-                let ed = &mut self.doc.editor;
-                ed.set_viewport_height(height as usize);
-                match target {
-                    Some(t) => {
-                        ed.goto(Some(t + 1), Some(1));
-                        ed.scroll = t;
-                    }
-                    None if follow == Follow::End => ed.move_file_end(false),
-                    None => {
-                        ed.goto(Some(line + 1), Some(1));
-                        ed.scroll = scroll;
-                    }
-                }
+                Some(&*r)
+            }
+            PreviewKind::Table(r) => {
+                let tabs = matches!(&p.source, Source::File(f) if f.extension().is_some_and(|e| e.eq_ignore_ascii_case("tsv")));
+                *r = crate::table::render(&String::from_utf8_lossy(&data), tabs);
+                Some(&*r)
+            }
+            PreviewKind::Json(tree) => {
+                tree.read(&String::from_utf8_lossy(&data));
+                Some(&tree.page)
             }
             PreviewKind::Image(img) => {
                 img.image = match crate::picture::size(&data) {
@@ -1286,6 +1311,34 @@ impl App {
                     },
                     Err(e) => Image::Failed(e),
                 };
+                None
+            }
+        };
+        if let Some(r) = page {
+            let (line, scroll) = (self.doc.editor.cursor.line, self.doc.editor.scroll);
+            let rendered = r.text.clone();
+            let target = match self.preview_sync {
+                PreviewSync::ToSourceLine(l) => Some(r.preview_line(l)),
+                PreviewSync::Done => None,
+            };
+            self.doc.replace_view(&title, &rendered);
+            let ed = &mut self.doc.editor;
+            ed.set_viewport_height(height as usize);
+            match target {
+                Some(t) => {
+                    ed.goto(Some(t + 1), Some(1));
+                    // Prose starts at its heading; rows need those above.
+                    ed.scroll = if prose {
+                        t
+                    } else {
+                        t.saturating_sub(height as usize / 2)
+                    };
+                }
+                None if follow == Follow::End => ed.move_file_end(false),
+                None => {
+                    ed.goto(Some(line + 1), Some(1));
+                    ed.scroll = scroll;
+                }
             }
         }
         if let DocKind::Preview(p) = &mut self.doc.kind {
@@ -1318,11 +1371,12 @@ impl App {
         })
     }
 
-    /// Rendered Markdown of the active tab, if it is a Markdown preview.
-    pub(crate) fn markdown_preview(&self) -> Option<&Rendered> {
+    /// The page of the active tab, if it is a preview made of text.
+    pub(crate) fn rendered_preview(&self) -> Option<&Rendered> {
         match &self.doc.kind {
             DocKind::Preview(p) => match &p.kind {
-                PreviewKind::Markdown(r) => Some(r),
+                PreviewKind::Markdown(r) | PreviewKind::Table(r) => Some(r),
+                PreviewKind::Json(tree) => Some(&tree.page),
                 PreviewKind::Image(_) => None,
             },
             DocKind::Text | DocKind::Git(_) | DocKind::Debug(_) => None,
@@ -1334,7 +1388,7 @@ impl App {
         match &self.doc.kind {
             DocKind::Preview(p) => match &p.kind {
                 PreviewKind::Image(img) => Some(img),
-                PreviewKind::Markdown(_) => None,
+                PreviewKind::Markdown(_) | PreviewKind::Table(_) | PreviewKind::Json(_) => None,
             },
             DocKind::Text | DocKind::Git(_) | DocKind::Debug(_) => None,
         }
@@ -1342,7 +1396,8 @@ impl App {
 
     /// Keys a preview handles itself: Enter follows the link under the
     /// cursor and Tab / Shift-Tab move between links (Markdown); `+` / `-`
-    /// / `0` zoom an image. In help, Backspace / Alt-Left go back and Esc
+    /// / `0` zoom an image; Enter, Space, the arrows, `+` and `-` open and
+    /// close parts of a JSON tree. In help, Backspace / Alt-Left go back and Esc
     /// closes the tab. True when consumed.
     pub(crate) fn preview_key(&mut self, key: &skink_config::KeySpec) -> bool {
         use skink_config::Key;
@@ -1402,6 +1457,20 @@ impl App {
                 }
                 true
             }
+            (PreviewKind::Json(_), k) => {
+                let line = self.doc.editor.cursor.line;
+                let act = match k {
+                    _ if key.shift && k != Key::Char('+') => return false,
+                    Key::Enter | Key::Char(' ') => Act::Toggle(line),
+                    Key::Right => Act::Open(line),
+                    Key::Left => Act::Close(line),
+                    Key::Char('+' | '=') => Act::OpenAll,
+                    Key::Char('-') => Act::CloseAll,
+                    _ => return false,
+                };
+                self.json_act(act);
+                true
+            }
             (PreviewKind::Image(img), Key::Char(c @ ('+' | '=' | '-' | '0'))) => {
                 img.zoom = match c {
                     '0' => 1.0,
@@ -1412,6 +1481,39 @@ impl App {
             }
             _ => false,
         }
+    }
+
+    /// A click at (line, char column) of a JSON tree; true when it opened
+    /// or closed something.
+    pub(crate) fn json_click(&mut self, line: usize, col: usize) -> bool {
+        match &self.doc.kind {
+            DocKind::Preview(p) => match &p.kind {
+                PreviewKind::Json(tree) if tree.opens_at(line, col) => {
+                    self.json_act(Act::Toggle(line));
+                    true
+                }
+                _ => false,
+            },
+            DocKind::Text | DocKind::Git(_) | DocKind::Debug(_) => false,
+        }
+    }
+
+    fn json_act(&mut self, act: Act) {
+        let DocKind::Preview(p) = &mut self.doc.kind else {
+            return;
+        };
+        let PreviewKind::Json(tree) = &mut p.kind else {
+            return;
+        };
+        let line = tree.act(act);
+        let text = tree.page.text.clone();
+        let title = self.doc.editor.buffer.title().unwrap_or_default();
+        let (scroll, height) = (self.doc.editor.scroll, self.doc.editor.viewport_height);
+        self.doc.replace_view(&title, &text);
+        let ed = &mut self.doc.editor;
+        ed.set_viewport_height(height);
+        ed.scroll = scroll.min(ed.buffer.len_lines() - 1);
+        ed.goto(Some(line + 1), Some(1));
     }
 
     /// Open a link: web links in the system browser, relative paths as files.

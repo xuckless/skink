@@ -459,4 +459,14 @@ mod tests {
             assert_eq!(words_like(text, &['x'], &hl), want, "{text}");
         }
     }
+
+    #[test]
+    fn only_names_are_drawn_as_mutable() {
+        use ratatui::style::Modifier;
+        let t = crate::theme::Theme::tokyo_night(true);
+        for (kind, want) in [(TokenKind::Variable, true), (TokenKind::Other, false)] {
+            let st = t.token_style(kind, &[TokenModifier::Mutable]);
+            assert_eq!(st.add_modifier.contains(Modifier::UNDERLINED), want);
+        }
+    }
 }

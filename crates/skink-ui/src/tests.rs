@@ -2092,7 +2092,7 @@ fn markdown_shows_local_pictures_and_the_alt_text_of_others() {
     let text: String = buf.content().iter().map(|c| c.symbol()).collect();
     assert!(text.contains("remote") && !text.contains("local"), "{text}");
     // Scrolled half out of view: one row of it is left.
-    let line = a.markdown_preview().unwrap().pictures[0].line;
+    let line = a.rendered_preview().unwrap().pictures[0].line;
     a.doc.editor.goto(Some(line + 2), Some(1));
     a.doc.editor.scroll = line + 1;
     assert_eq!(red_blocks(&pictures_drawn(&mut a, 60, 8)), 4);
@@ -4572,5 +4572,96 @@ fn colour_swatches_do_not_move_the_cursor_or_clicks() {
     off.color_swatches = false;
     a.apply_settings(off);
     assert!(!screen(&mut a, 70, 8).join("\n").contains('\u{25a0}'));
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
+#[test]
+fn csv_previews_as_a_table_with_its_header_kept() {
+    let d = disk_dir("csvprev");
+    let f = d.join("a.csv");
+    let rows: String = (0..60).map(|i| format!("item{i},{i}\n")).collect();
+    std::fs::write(&f, format!("name,count\n{rows}")).unwrap();
+    let mut a = app("");
+    a.open_path(&f);
+    a.toggle_preview();
+    let s = screen(&mut a, 60, 20);
+    let at = |s: &[String], t: &str| s.iter().position(|l| l.contains(t));
+    assert!(at(&s, "name   \u{2502} count").is_some(), "{s:?}");
+    assert!(at(&s, "item0  \u{2502}     0").is_some(), "{s:?}");
+    // Every step down and up keeps the cursor's row and the names in view.
+    for (key, n) in [(KeyCode::Down, 50), (KeyCode::Up, 40)] {
+        for _ in 0..n {
+            press(&mut a, key, KeyModifiers::NONE);
+            let s = screen(&mut a, 60, 20);
+            let here = a.doc.editor.buffer.line_text(a.doc.editor.cursor.line);
+            assert!(at(&s, here.trim()).is_some(), "{here}: {s:?}");
+            assert!(at(&s, "name   \u{2502} count").is_some(), "{here}: {s:?}");
+        }
+    }
+    // A preview opened from the middle of the file has the names too.
+    a.close_tab(a.active);
+    a.open_path(&f);
+    a.doc.editor.goto(Some(40), Some(1));
+    a.toggle_preview();
+    let s = screen(&mut a, 60, 20);
+    assert!(
+        at(&s, "item38").is_some() && at(&s, "name   \u{2502} count").is_some(),
+        "{s:?}"
+    );
+    // Follows edits of the source.
+    a.toggle_preview();
+    a.doc.editor.goto(Some(2), Some(1));
+    a.doc.editor.insert_text("new,5\n");
+    a.toggle_preview();
+    assert!(a.rendered_preview().is_some());
+    a.doc.editor.goto(Some(1), Some(1));
+    let s = screen(&mut a, 60, 20);
+    assert!(
+        a.doc.editor.buffer.text().contains("new    \u{2502}     5"),
+        "{s:?}"
+    );
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
+#[test]
+fn json_previews_as_a_tree_for_keys_and_clicks() {
+    let d = disk_dir("jsonprev");
+    let f = d.join("a.json");
+    std::fs::write(&f, "{\"list\": [1, 2], \"z\": true}").unwrap();
+    let mut a = app("");
+    a.open_path(&f);
+    a.toggle_preview();
+    let lines = |a: &mut App| {
+        screen(a, 60, 20);
+        a.doc.editor.buffer.len_lines()
+    };
+    assert_eq!(lines(&mut a), 5);
+    press(&mut a, KeyCode::Down, KeyModifiers::NONE);
+    for (key, want) in [
+        (KeyCode::Enter, 3),
+        (KeyCode::Right, 5),
+        (KeyCode::Left, 3),
+        (KeyCode::Char(' '), 5),
+        (KeyCode::Char('-'), 3),
+        (KeyCode::Char('+'), 5),
+    ] {
+        press(&mut a, key, KeyModifiers::NONE);
+        assert_eq!(lines(&mut a), want, "{key:?}");
+    }
+    let main = a.areas.main;
+    let s = screen(&mut a, 60, 20);
+    let y = s.iter().position(|l| l.contains("list")).unwrap() as u16;
+    let click = |a: &mut App, x| {
+        a.handle_event(Event::Mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: x,
+            row: y,
+            modifiers: KeyModifiers::NONE,
+        }));
+    };
+    click(&mut a, main.x + 4);
+    assert_eq!(lines(&mut a), 3, "a click on the arrow");
+    click(&mut a, main.x + 40);
+    assert_eq!(lines(&mut a), 3, "a click elsewhere only moves the cursor");
     std::fs::remove_dir_all(&d).unwrap();
 }

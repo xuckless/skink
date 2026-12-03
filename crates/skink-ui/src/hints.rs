@@ -99,6 +99,18 @@ const MARKDOWN: Hints = &[
     (Is("Enter"), "open link"),
     (Act("Find"), "find"),
 ];
+const TABLE: Hints = &[
+    (Act("TogglePreview"), "source"),
+    (Is("Shift-wheel"), "sideways"),
+    (Act("Find"), "find"),
+];
+const JSON: Hints = &[
+    (Is("Enter"), "open, close"),
+    (Is("← →"), "close, open"),
+    (Is("+ -"), "all"),
+    (Act("TogglePreview"), "source"),
+    (Act("Find"), "find"),
+];
 const ANSWER: Hints = &[
     (Act("AiPrompt"), "ask"),
     (Act("Copy"), "copy"),
@@ -176,6 +188,8 @@ impl App {
                 (preview::Source::Help(_), _) => HELP,
                 (preview::Source::Text { .. }, _) => ANSWER,
                 (_, preview::PreviewKind::Markdown(_)) => MARKDOWN,
+                (_, preview::PreviewKind::Table(_)) => TABLE,
+                (_, preview::PreviewKind::Json(_)) => JSON,
                 (_, preview::PreviewKind::Image(_)) => IMAGE,
             },
             DocKind::Git(v) => match v.what {

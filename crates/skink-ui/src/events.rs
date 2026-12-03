@@ -850,7 +850,10 @@ impl App {
                 }
                 // The sign column opens a closed fold, else toggles a
                 // breakpoint (files on disk; views fold as before).
-                if col == 0 && matches!(kind, MouseEventKind::Down(_)) {
+                if col == 0
+                    && matches!(kind, MouseEventKind::Down(_))
+                    && self.rendered_preview().is_none()
+                {
                     if self.doc.editor.folds().at_header(line).is_some() {
                         return self.doc.editor.toggle_fold_at(line);
                     }
@@ -863,6 +866,9 @@ impl App {
                 }
                 let x = (col as usize).saturating_sub(gutter);
                 let char_col = vrow.map_or(0, |r| self.col_at(&r, x));
+                if matches!(kind, MouseEventKind::Down(_)) && self.json_click(line, char_col) {
+                    return;
+                }
                 let here = Cursor {
                     line,
                     col: char_col,

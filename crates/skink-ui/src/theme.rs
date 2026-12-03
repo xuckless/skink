@@ -646,7 +646,8 @@ impl Theme {
             K::Decorator => self.hl_style(Hl::Attribute),
             K::Variable | K::Other => Style::new(),
         };
-        if has(M::Mutable) {
+        // Names only: servers also call `+=` mutable.
+        if has(M::Mutable) && kind != K::Other {
             st = st.add_modifier(Modifier::UNDERLINED);
         }
         if has(M::Deprecated) {
