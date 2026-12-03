@@ -131,6 +131,11 @@ pub static KEYS: &[Key] = &[
         about: "a menu bar above the tabs (F10 opens the menus either way)",
     },
     Key {
+        name: "images",
+        kind: Kind::Enum(&["auto", "kitty", "iterm", "sixel", "blocks", "off"]),
+        about: "pictures in previews: auto picks what the terminal can do; blocks works everywhere",
+    },
+    Key {
         name: "hints",
         kind: Kind::Bool,
         about: "a row at the bottom with the most useful keys right now",
@@ -221,7 +226,7 @@ pub static KEYS: &[Key] = &[
 pub fn group_of(key: &str) -> &'static str {
     match key {
         "colorscheme" | "icons" | "indentguides" | "rulers" | "colorcolumn" | "stickyscroll"
-        | "inlayhints" | "menubar" | "hints" => "Appearance",
+        | "inlayhints" | "menubar" | "hints" | "images" => "Appearance",
         "tabsize" | "tabstospaces" | "autoclose" | "autocomplete" | "formatonsave" | "syntax"
         | "autosave" => "Editing",
         "keymap" | "macoptionisalt" => "Keys",

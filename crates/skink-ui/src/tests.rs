@@ -1981,12 +1981,40 @@ fn previews_follow_the_file_on_disk_without_input() {
     }
 }
 
+/// Draw until no picture is loading (10 s at most).
+fn pictures_drawn(a: &mut App, w: u16, h: u16) -> ratatui::buffer::Buffer {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let mut t = Terminal::new(TestBackend::new(w, h)).unwrap();
+    loop {
+        let buf = t.draw(|f| a.render(f)).unwrap().buffer.clone();
+        if !a.pictures.store.loading() {
+            return buf;
+        }
+        assert!(std::time::Instant::now() < deadline, "picture did not load");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+fn red_blocks(buf: &ratatui::buffer::Buffer) -> usize {
+    buf.content()
+        .iter()
+        .filter(|c| c.symbol() == "▀" && c.fg == ratatui::style::Color::Rgb(255, 0, 0))
+        .count()
+}
+
+/// A red PNG.
+fn red_png(path: &std::path::Path, w: u32, h: u32) {
+    let file = std::fs::File::create(path).unwrap();
+    let mut e = png::Encoder::new(file, w, h);
+    e.set_color(png::ColorType::Rgb);
+    let data = [255, 0, 0].repeat((w * h) as usize);
+    e.write_header().unwrap().write_image_data(&data).unwrap();
+}
+
 #[cfg(feature = "svg-preview")]
 #[test]
 fn svg_preview_draws_half_blocks() {
-    let dir = std::env::temp_dir().join(format!("skink-ui-svg-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = disk_dir("svg");
     let svg = dir.join("dot.svg");
     std::fs::write(
         &svg,
@@ -1996,16 +2024,96 @@ fn svg_preview_draws_half_blocks() {
     let mut a = app("");
     a.open_path(&svg);
     a.toggle_preview();
-    let mut t = Terminal::new(TestBackend::new(40, 12)).unwrap();
-    t.draw(|f| a.render(f)).unwrap();
-    let buf = t.backend().buffer();
-    let red = (0..40)
-        .flat_map(|x| (0..12).map(move |y| (x, y)))
-        .filter(|&(x, y)| {
-            buf[(x, y)].symbol() == "▀" && buf[(x, y)].fg == ratatui::style::Color::Rgb(255, 0, 0)
-        })
-        .count();
+    let red = red_blocks(&pictures_drawn(&mut a, 40, 12));
     assert!(red > 10, "{red} red cells");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn an_image_file_opens_as_a_picture_and_follows_the_disk() {
+    let dir = disk_dir("imgfile");
+    let png = dir.join("dot.png");
+    red_png(&png, 10, 10);
+    let mut a = app("");
+    a.open_path(&png);
+    let red = red_blocks(&pictures_drawn(&mut a, 40, 12));
+    assert!(red > 10, "{red} red cells");
+    // Opening it again selects the same tab.
+    let tabs = a.tabs.len();
+    a.open_path(&png);
+    assert_eq!(a.tabs.len(), tabs);
+    // A file that stops being a picture says so instead.
+    std::fs::write(&png, "not a picture at all").unwrap();
+    let buf = pictures_drawn(&mut a, 60, 12);
+    assert_eq!(red_blocks(&buf), 0);
+    let text: String = buf.content().iter().map(|c| c.symbol()).collect();
+    assert!(text.contains("not a PNG"), "{text}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn markdown_shows_local_pictures_and_the_alt_text_of_others() {
+    let dir = disk_dir("mdimg");
+    red_png(&dir.join("a.png"), 40, 40);
+    let md = dir.join("a.md");
+    std::fs::write(
+        &md,
+        "before\n\n![local](a.png)\n\n![remote](https://a.b/c.png)\n\nafter\n",
+    )
+    .unwrap();
+    let mut a = app("");
+    a.open_path(&md);
+    a.toggle_preview();
+    let buf = pictures_drawn(&mut a, 60, 20);
+    // 40 px is 4 cells by 2.
+    assert_eq!(red_blocks(&buf), 8);
+    let text: String = buf.content().iter().map(|c| c.symbol()).collect();
+    assert!(text.contains("remote") && !text.contains("local"), "{text}");
+    // Scrolled half out of view: one row of it is left.
+    let line = a.markdown_preview().unwrap().pictures[0].line;
+    a.doc.editor.goto(Some(line + 2), Some(1));
+    a.doc.editor.scroll = line + 1;
+    assert_eq!(red_blocks(&pictures_drawn(&mut a, 60, 8)), 4);
+    // Off: alt text, no picture.
+    let mut off = a.settings.clone();
+    off.images = "off".into();
+    a.apply_settings(off);
+    a.doc.editor.goto(Some(1), Some(1));
+    a.doc.editor.scroll = 0;
+    let buf = pictures_drawn(&mut a, 60, 20);
+    let text: String = buf.content().iter().map(|c| c.symbol()).collect();
+    assert!(red_blocks(&buf) == 0 && text.contains("local"), "{text}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn real_graphics_and_large_headings_leave_their_cells_to_the_terminal() {
+    let dir = disk_dir("places");
+    red_png(&dir.join("a.png"), 40, 40);
+    let md = dir.join("a.md");
+    std::fs::write(&md, "# Big\n\ntext\n\n![p](a.png)\n\n## Less big\n").unwrap();
+    let mut a = app("");
+    a.caps.big = true;
+    a.settings.images = "kitty".into();
+    a.open_path(&md);
+    a.toggle_preview();
+    let buf = pictures_drawn(&mut a, 60, 24);
+    let sizes: Vec<(u16, u16)> = a
+        .extras
+        .places
+        .iter()
+        .map(|p| (p.rect.width, p.rect.height))
+        .collect();
+    // "Big" doubled, "Less big" at one and a half, the picture's cells.
+    assert_eq!(sizes, [(6, 2), (12, 2), (4, 2)]);
+    for p in &a.extras.places {
+        assert!(p.rect.positions().all(|at| buf[at].skip));
+    }
+    // A menu drawn over one takes it away while it is open.
+    a.open_menu();
+    let buf = pictures_drawn(&mut a, 60, 24);
+    assert!(a.extras.places.len() < 3, "{:?}", a.extras.places);
+    assert!(!buf[(2, 2)].skip);
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

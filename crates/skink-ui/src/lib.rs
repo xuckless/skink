@@ -47,6 +47,7 @@ mod menu;
 mod nav;
 mod panes;
 mod picker;
+mod picture;
 pub mod pkgcli;
 mod pkgui;
 mod ports;
@@ -372,6 +373,10 @@ pub struct App {
     press: events::MousePress,
     /// What this frame shows beyond cells (links, cursor shape, progress).
     extras: screen::Extras,
+    caps: screen::Caps,
+    /// A cell in pixels.
+    cell_px: (u16, u16),
+    pictures: screen::Pictures,
     start: start::Start,
     /// Which chords the terminal can send.
     keys_protocol: hints::KeyProtocol,
@@ -472,6 +477,9 @@ impl App {
             title: title::WindowTitle::default(),
             press: events::MousePress::None,
             extras: screen::Extras::default(),
+            caps: screen::Caps::of(doctor::Terminal::Other),
+            cell_px: screen::CELL_PX,
+            pictures: screen::Pictures::default(),
             start: start::Start::default(),
             keys_protocol: if cfg!(test) {
                 hints::KeyProtocol::Kitty
@@ -707,6 +715,12 @@ impl App {
         let canon = doc::canonical(path);
         if let Some(i) = self.find_doc(|d| d.canon.as_ref() == Some(&canon)) {
             return self.switch_to(i);
+        }
+        if picture::is_raster(path) && path.is_file() {
+            if let Some(sd) = &self.state_dir {
+                self.recent = skink_config::recent_push(sd, &canon);
+            }
+            return self.open_preview(canon);
         }
         let plan = bigfile::plan(path);
         let opened = match plan {
@@ -1395,6 +1409,15 @@ impl App {
             self.doc.editor.message =
                 Some("Language server settings apply the next time Skink starts".into());
         }
+        if s.images != self.settings.images {
+            for i in 0..self.tabs.len() {
+                if let Some(d) = self.doc_at_mut(i)
+                    && let doc::DocKind::Preview(p) = &mut d.kind
+                {
+                    p.state = preview::RenderState::Stale;
+                }
+            }
+        }
         self.icons = match s.icons.as_str() {
             "nerd" => icons::IconSet::Nerd,
             "unicode" => icons::IconSet::Unicode,
@@ -1825,9 +1848,9 @@ pub fn run(mut app: App, exit_after_first_frame: bool) -> io::Result<Exit> {
     // Raw mode, the alternate screen and the panic hook; drawing goes
     // through `Screen`.
     drop(ratatui::init());
-    let mut screen = screen::Screen::new(screen::Caps::of(doctor::terminal(&|k| {
-        std::env::var(k).ok()
-    })))?;
+    app.caps = screen::Caps::of(doctor::terminal(&|k| std::env::var(k).ok()));
+    app.caps.big = app.caps.big && !exit_after_first_frame && screen::text_sizing_works();
+    let mut screen = screen::Screen::new(app.caps)?;
     let _ = execute!(
         io::stdout(),
         EnableMouseCapture,

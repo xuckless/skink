@@ -180,7 +180,12 @@ impl App {
                     }
                     self.pass = Pass::Other;
                     let diags = self.diagnostics();
-                    self.render_editor(frame, r.content, &diags);
+                    match self.image_preview() {
+                        Some(_) => self.render_image(frame, r.content),
+                        None => {
+                            self.render_editor(frame, r.content, &diags);
+                        }
+                    }
                     self.pass = Pass::Focused;
                     if remembered {
                         let after = self.doc.editor.view();

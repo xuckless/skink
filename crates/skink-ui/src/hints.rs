@@ -176,7 +176,7 @@ impl App {
                 (preview::Source::Help(_), _) => HELP,
                 (preview::Source::Text { .. }, _) => ANSWER,
                 (_, preview::PreviewKind::Markdown(_)) => MARKDOWN,
-                (_, preview::PreviewKind::Svg(_)) => IMAGE,
+                (_, preview::PreviewKind::Image(_)) => IMAGE,
             },
             DocKind::Git(v) => match v.what {
                 ViewWhat::Status { .. } => GIT_STATUS,

@@ -3,17 +3,20 @@
 //! synchronized output. Everything is off where the terminal is not known to
 //! handle it ([`Caps`]).
 
+use crate::picture::{self, Graphics, Part, Picture};
+use crate::preview::{Image, Scale};
 use crate::{App, Focus, Overlay, Tab, doc::DocKind, doctor::Terminal};
 use ratatui::{
     Frame,
     backend::{Backend, ClearType, CrosstermBackend, WindowSize},
     buffer::{Buffer, Cell},
     layout::{Position, Rect, Size},
-    style::{Color, Modifier},
+    style::{Color, Modifier, Style},
 };
 use std::cell::RefCell;
 use std::io::{self, Stdout, Write};
 use std::rc::Rc;
+use std::sync::Arc;
 use unicode_width::UnicodeWidthStr;
 
 /// Marks a cell's underline as curly. Skink draws nothing that blinks, so
@@ -29,6 +32,9 @@ pub struct Caps {
     pub progress: bool,
     pub cursor_shape: bool,
     pub sync: bool,
+    /// Kitty text sizing (OSC 66), once the terminal has shown it works.
+    pub big: bool,
+    pub graphics: Graphics,
 }
 
 impl Caps {
@@ -42,6 +48,14 @@ impl Caps {
             progress: matches!(t, T::Ghostty | T::WezTerm | T::Windows),
             cursor_shape: modern,
             sync: modern,
+            big: t == T::Kitty,
+            graphics: match t {
+                T::Kitty | T::Ghostty => Graphics::Kitty,
+                T::WezTerm | T::ITerm => Graphics::ITerm,
+                T::Foot | T::Windows | T::Konsole => Graphics::Sixel,
+                T::Console => Graphics::Off,
+                _ => Graphics::Blocks,
+            },
         }
     }
 }
@@ -78,6 +92,91 @@ pub struct Extras {
     pub links: Vec<Link>,
     pub cursor: CursorShape,
     pub progress: Progress,
+    pub places: Vec<Place>,
+}
+
+/// Something drawn over cells: the cells under it are left alone (ratatui's
+/// `skip`), so ratatui redraws them by itself once it is gone.
+#[derive(Debug, Clone)]
+pub struct Place {
+    pub rect: Rect,
+    pub what: What,
+}
+
+#[derive(Debug, Clone)]
+pub enum What {
+    Big {
+        text: String,
+        scale: Scale,
+        fg: Color,
+        bg: Color,
+    },
+    Picture {
+        picture: Arc<Picture>,
+        part: Part,
+    },
+}
+
+impl PartialEq for What {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (
+                What::Big {
+                    text,
+                    scale,
+                    fg,
+                    bg,
+                },
+                What::Big {
+                    text: t,
+                    scale: s,
+                    fg: f,
+                    bg: b,
+                },
+            ) => (text, scale, fg, bg) == (t, s, f, b),
+            (
+                What::Picture { picture, part },
+                What::Picture {
+                    picture: p,
+                    part: q,
+                },
+            ) => picture.id == p.id && part == q,
+            _ => false,
+        }
+    }
+}
+
+impl PartialEq for Place {
+    fn eq(&self, other: &Self) -> bool {
+        self.rect == other.rect && self.what == other.what
+    }
+}
+
+impl Place {
+    /// Kitty's name for the placement: one per spot on screen.
+    fn number(&self) -> u32 {
+        (u32::from(self.rect.y) << 12 | u32::from(self.rect.x)) + 1
+    }
+}
+
+/// A cell in pixels where the terminal does not say (Windows Terminal's
+/// Sixel always uses this).
+pub const CELL_PX: (u16, u16) = (10, 20);
+
+#[derive(Default)]
+pub struct Pictures {
+    pub store: picture::Store,
+    pub files: RefCell<picture::Files>,
+}
+
+/// Ask the terminal to draw a double-width space and see whether the cursor
+/// moved by two. Before the input thread starts: it reads the answer.
+pub fn text_sizing_works() -> bool {
+    let mut out = io::stdout();
+    let asked = write!(out, "\x1b[H\x1b]66;s=2; \x07").and_then(|()| out.flush());
+    let moved = asked.is_ok() && ratatui::crossterm::cursor::position().is_ok_and(|(x, _)| x == 2);
+    let _ = write!(out, "\x1b[2J");
+    moved
 }
 
 /// A URL safe to put in an escape sequence: printable ASCII only.
@@ -181,8 +280,214 @@ impl App {
                 })
             });
         }
+        self.drop_covered(frame.buffer_mut());
         self.extras.cursor = self.cursor_shape();
         self.extras.progress = self.progress();
+    }
+
+    /// How pictures are drawn here.
+    pub(crate) fn graphics(&self) -> Graphics {
+        match self.settings.images.as_str() {
+            "kitty" => Graphics::Kitty,
+            "iterm" => Graphics::ITerm,
+            "sixel" => Graphics::Sixel,
+            "blocks" => Graphics::Blocks,
+            "off" => Graphics::Off,
+            _ => self.caps.graphics,
+        }
+    }
+
+    /// Larger headings and pictures of a rendered page on screen; `rows`
+    /// are the lines shown.
+    pub(crate) fn place_rendered(
+        &mut self,
+        frame: &mut Frame,
+        area: Rect,
+        gutter: usize,
+        rows: &[usize],
+    ) {
+        let Some(r) = self.markdown_preview() else {
+            return;
+        };
+        let x = area.x + gutter as u16;
+        let mut big = Vec::new();
+        // Selected text has to show its selection.
+        if self.doc.editor.selection().is_none() {
+            for &(line, scale) in &r.big {
+                let at = rows.windows(2).position(|w| w == [line, line + 1]);
+                let text = self.doc.editor.buffer.line_text(line);
+                let width = scale.cells(text.width()) as u16;
+                if let Some(i) = at.filter(|_| x + width <= area.right()) {
+                    big.push((Rect::new(x, area.y + i as u16, width, 2), text, scale));
+                }
+            }
+        }
+        let spots = r.pictures.clone();
+        let buf = frame.buffer_mut();
+        for (rect, text, scale) in big {
+            let c = &buf[(rect.x, rect.y)];
+            let (fg, bg) = (c.fg, c.bg);
+            mark(buf, rect);
+            self.extras.places.push(Place {
+                rect,
+                what: What::Big {
+                    text,
+                    scale,
+                    fg,
+                    bg,
+                },
+            });
+        }
+        for s in spots {
+            let shown = s.line..s.line + usize::from(s.rows);
+            let Some(first) = rows.iter().position(|l| shown.contains(l)) else {
+                continue;
+            };
+            let count = rows.iter().filter(|l| shown.contains(l)).count() as u16;
+            let left = x + s.col as u16;
+            if left + s.cols > area.right() {
+                continue;
+            }
+            let part = Part {
+                cols: s.cols,
+                top: (rows[first] - s.line) as u16,
+                rows: count,
+                all: s.rows,
+            };
+            let at = Position::new(left, area.y + first as u16);
+            let (data, hash) = (&s.loaded.data, s.loaded.hash);
+            self.draw_picture(frame, at, data, hash, part, picture::WHOLE);
+        }
+    }
+
+    /// Draw an image tab.
+    pub(crate) fn render_image(&mut self, frame: &mut Frame, area: Rect) {
+        let Some(view) = self.image_preview() else {
+            return;
+        };
+        let zoom = view.zoom;
+        let (data, hash, size) = match &view.image {
+            Image::None => return,
+            Image::Failed(e) => {
+                let e = e.clone();
+                return self.picture_note(frame.buffer_mut(), area, &e);
+            }
+            Image::Read { data, hash, size } => (Arc::clone(data), *hash, *size),
+        };
+        if self.graphics() == Graphics::Off {
+            let note = format!("{}×{} pixels (\"images\" is off)", size.0, size.1);
+            return self.picture_note(frame.buffer_mut(), area, &note);
+        }
+        let all = picture::fit(size, self.cell_px, (area.width, area.height), zoom);
+        let shown = (all.0.min(area.width), all.1.min(area.height));
+        let part = |n: u16, of: u16| (u32::from(n) * 1000 / u32::from(of.max(1))) as u16;
+        let at = Position::new(
+            area.x + (area.width - shown.0) / 2,
+            area.y + (area.height - shown.1) / 2,
+        );
+        let whole = Part {
+            cols: shown.0,
+            top: 0,
+            rows: shown.1,
+            all: shown.1,
+        };
+        let region = (part(shown.0, all.0), part(shown.1, all.1));
+        self.draw_picture(frame, at, &data, hash, whole, region);
+    }
+
+    fn picture_note(&self, buf: &mut Buffer, area: Rect, note: &str) {
+        let x = area.x + area.width.saturating_sub(note.width() as u16) / 2;
+        let y = area.y + area.height / 2;
+        let style = Style::new().fg(self.theme.c(self.theme.comment));
+        if area.contains(Position::new(x, y)) {
+            buf.set_stringn(x, y, note, usize::from(area.width), style);
+        }
+    }
+
+    fn draw_picture(
+        &mut self,
+        frame: &mut Frame,
+        at: Position,
+        data: &Arc<Vec<u8>>,
+        hash: u64,
+        mut part: Part,
+        region: picture::Region,
+    ) {
+        let graphics = self.graphics();
+        if graphics == Graphics::Off {
+            return;
+        }
+        // Sixel on the last row would scroll the screen.
+        if graphics == Graphics::Sixel && at.y + part.rows >= frame.area().bottom() {
+            part.rows -= 1;
+        }
+        let rect = Rect::new(at.x, at.y, part.cols, part.rows);
+        if rect.is_empty() {
+            return;
+        }
+        let cell = match graphics {
+            Graphics::Blocks | Graphics::Off => (1, 2),
+            Graphics::Kitty | Graphics::ITerm | Graphics::Sixel => self.cell_px,
+        };
+        let key = picture::Key {
+            hash,
+            px: (
+                u32::from(part.cols) * u32::from(cell.0),
+                u32::from(part.all) * u32::from(cell.1),
+            ),
+            region,
+            bg: self.theme.bg,
+        };
+        let wake = self.wake.clone();
+        let picture = match self.pictures.store.get(&key, data, wake) {
+            picture::State::Ready(p) => p,
+            picture::State::Loading => {
+                return self.picture_note(frame.buffer_mut(), rect, "loading…");
+            }
+            picture::State::Failed(e) => {
+                return self.picture_note(frame.buffer_mut(), rect, &e);
+            }
+        };
+        let buf = frame.buffer_mut();
+        if graphics == Graphics::Blocks {
+            let img = &picture.img;
+            let px = |x: u16, y: u32| {
+                let i = ((y * img.w + u32::from(x)) * 4) as usize;
+                self.theme
+                    .c((img.data[i], img.data[i + 1], img.data[i + 2]))
+            };
+            for y in 0..part.rows {
+                let row = u32::from(part.top + y) * 2;
+                for x in 0..part.cols {
+                    buf[(at.x + x, at.y + y)]
+                        .set_char('▀')
+                        .set_fg(px(x, row))
+                        .set_bg(px(x, row + 1));
+                }
+            }
+            return;
+        }
+        for p in rect.positions() {
+            buf[p].set_symbol(" ");
+        }
+        mark(buf, rect);
+        self.extras.places.push(Place {
+            rect,
+            what: What::Picture { picture, part },
+        });
+    }
+
+    /// Leave out what something else was drawn over this frame.
+    fn drop_covered(&mut self, buf: &mut Buffer) {
+        self.extras.places.retain(|p| {
+            let free = p.rect.positions().all(|at| buf[at].skip);
+            if !free {
+                for at in p.rect.positions() {
+                    buf[at].set_skip(false);
+                }
+            }
+            free
+        });
     }
 
     /// `file:line` in the terminal tab on screen.
@@ -250,6 +555,12 @@ impl App {
             true => Progress::Busy,
             false => Progress::None,
         }
+    }
+}
+
+fn mark(buf: &mut Buffer, rect: Rect) {
+    for at in rect.positions() {
+        buf[at].set_skip(true);
     }
 }
 
@@ -372,6 +683,42 @@ fn flush_run<W: Write>(
     Ok(())
 }
 
+/// Pictures a Kitty-style terminal is left holding.
+const SENT_MAX: usize = 32;
+
+/// A heading in Kitty's larger text, two rows high.
+fn write_big(
+    out: &mut impl Write,
+    text: &str,
+    scale: Scale,
+    fg: Color,
+    bg: Color,
+) -> io::Result<()> {
+    use ratatui::crossterm::style::{SetAttribute, SetBackgroundColor, SetForegroundColor};
+    use ratatui::crossterm::{queue, style::Attribute};
+    queue!(
+        out,
+        SetForegroundColor(fg.into()),
+        SetBackgroundColor(bg.into()),
+        SetAttribute(Attribute::Bold)
+    )?;
+    let clean: Vec<char> = text.chars().filter(|c| !c.is_control()).collect();
+    match scale {
+        Scale::Double => {
+            let s: String = clean.iter().collect();
+            write!(out, "\x1b]66;s=2;{s}\x1b\\")?;
+        }
+        Scale::OneAndHalf => {
+            for group in clean.chunks(4) {
+                let s: String = group.iter().collect();
+                let w = (s.width() * 3).div_ceil(4).max(1);
+                write!(out, "\x1b]66;s=2:n=3:d=4:w={w};{s}\x1b\\")?;
+            }
+        }
+    }
+    queue!(out, SetAttribute(Attribute::Reset))
+}
+
 /// The terminal the editor draws on, and what it showed last.
 pub struct Screen {
     terminal: ratatui::Terminal<Out>,
@@ -379,6 +726,10 @@ pub struct Screen {
     links: Vec<Link>,
     cursor: CursorShape,
     progress: Progress,
+    places: Vec<Place>,
+    /// Pictures a Kitty-style terminal holds.
+    sent: Vec<u32>,
+    area: Rect,
 }
 
 impl Screen {
@@ -389,6 +740,9 @@ impl Screen {
             links: Vec::new(),
             cursor: CursorShape::default(),
             progress: Progress::None,
+            places: Vec::new(),
+            sent: Vec::new(),
+            area: Rect::default(),
         })
     }
 
@@ -397,6 +751,22 @@ impl Screen {
         let caps = self.caps;
         if caps.sync {
             write!(io::stdout(), "\x1b[?2026h")?;
+        }
+        let area: Rect = (Position::ORIGIN, self.terminal.size()?).into();
+        // A resize clears the terminal, with everything placed on it.
+        if area != self.area {
+            self.area = area;
+            if let Ok(s) = self.terminal.backend_mut().window_size()
+                && s.pixels.width > 0
+                && s.columns_rows.width > 0
+                && s.columns_rows.height > 0
+            {
+                app.cell_px = (
+                    (s.pixels.width / s.columns_rows.width).max(1),
+                    (s.pixels.height / s.columns_rows.height).max(1),
+                );
+            }
+            self.forget_pictures()?;
         }
         let shared = Rc::clone(&self.terminal.backend().links);
         let old = std::mem::take(&mut self.links);
@@ -423,6 +793,8 @@ impl Screen {
             self.terminal.backend_mut().draw(cells)?;
             write!(out, "\x1b8")?;
         }
+        let graphics = app.graphics();
+        self.show_places(std::mem::take(&mut app.extras.places), graphics)?;
         if caps.cursor_shape && self.cursor != app.extras.cursor {
             self.cursor = app.extras.cursor;
             let n = match self.cursor {
@@ -446,8 +818,75 @@ impl Screen {
         out.flush()
     }
 
+    /// Everything placed is gone from the terminal.
+    fn forget_pictures(&mut self) -> io::Result<()> {
+        self.places.clear();
+        if !self.sent.is_empty() {
+            self.sent.clear();
+            write!(io::stdout(), "\x1b_Ga=d,d=A,q=2\x1b\\")?;
+        }
+        Ok(())
+    }
+
+    /// Draw what is new and take away what is gone.
+    fn show_places(&mut self, new: Vec<Place>, graphics: Graphics) -> io::Result<()> {
+        let old = std::mem::take(&mut self.places);
+        let mut out = io::stdout();
+        if old != new {
+            write!(out, "\x1b7")?;
+        }
+        // Text over a picture does not remove it in Kitty.
+        for p in old.iter().filter(|p| !new.contains(p)) {
+            if let What::Picture { picture, .. } = &p.what
+                && self.sent.contains(&picture.id)
+            {
+                let (i, n) = (picture.id, p.number());
+                write!(out, "\x1b_Ga=d,d=i,q=2,i={i},p={n}\x1b\\")?;
+            }
+        }
+        for p in new.iter().filter(|p| !old.contains(p)) {
+            write!(out, "\x1b[{};{}H", p.rect.y + 1, p.rect.x + 1)?;
+            match &p.what {
+                What::Big {
+                    text,
+                    scale,
+                    fg,
+                    bg,
+                } => write_big(&mut out, text, *scale, *fg, *bg)?,
+                What::Picture { picture, part } => match graphics {
+                    Graphics::Kitty => {
+                        if !self.sent.contains(&picture.id) {
+                            picture::kitty_send(&mut out, picture)?;
+                            self.sent.push(picture.id);
+                        }
+                        picture::kitty_place(&mut out, picture, *part, p.number())?;
+                    }
+                    Graphics::ITerm => picture::iterm(&mut out, picture, *part)?,
+                    Graphics::Sixel => picture::sixel(&mut out, picture, *part)?,
+                    Graphics::Blocks | Graphics::Off => {}
+                },
+            }
+        }
+        if old != new {
+            write!(out, "\x1b8")?;
+        }
+        // Free what the terminal holds and nothing shows.
+        if self.sent.len() > SENT_MAX {
+            let shown = |id: u32| {
+                new.iter()
+                    .any(|p| matches!(&p.what, What::Picture { picture, .. } if picture.id == id))
+            };
+            for id in self.sent.extract_if(.., |id| !shown(*id)) {
+                write!(out, "\x1b_Ga=d,d=I,q=2,i={id}\x1b\\")?;
+            }
+        }
+        self.places = new;
+        Ok(())
+    }
+
     /// Put back what outlives the alternate screen.
     pub fn close(&mut self) {
+        let _ = self.forget_pictures();
         let mut out = io::stdout();
         if self.caps.cursor_shape {
             let _ = write!(out, "\x1b[0 q");

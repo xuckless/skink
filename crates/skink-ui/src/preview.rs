@@ -1,16 +1,17 @@
 //! Live previews of the active file in a tab of their own: rendered Markdown
-//! (headings, emphasis, lists, task lists, quotes, tables, rules, links and
-//! syntax-coloured code fences) and SVG drawn with half-block cells.
+//! (headings, emphasis, lists, task lists, quotes, tables, rules, links,
+//! syntax-coloured code fences and local images) and image files.
 //!
 //! A preview is a read-only document whose text is the rendered output; its
-//! colours come from the renderer instead of tree-sitter. Images inside
-//! Markdown are shown as their alt text.
+//! colours come from the renderer instead of tree-sitter. Lines that hold an
+//! image are blank in that text; the view draws it there.
 
 use pulldown_cmark::{
     BlockQuoteKind, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd,
 };
 use skink_syntax::{Hl, Span};
 use std::path::PathBuf;
+use unicode_width::UnicodeWidthStr;
 
 /// What a preview tab shows, and whether it is up to date.
 pub struct Preview {
@@ -39,7 +40,7 @@ pub enum Follow {
 
 pub enum PreviewKind {
     Markdown(Rendered),
-    Svg(SvgImage),
+    Image(ImageView),
 }
 
 /// Whether the rendered output matches the source.
@@ -73,6 +74,57 @@ pub struct Rendered {
     pub links: Vec<LinkSpan>,
     /// (source line, preview line) per block, in order.
     pub line_map: Vec<(usize, usize)>,
+    /// Headings drawn larger, over their line and the next.
+    pub big: Vec<(usize, Scale)>,
+    pub pictures: Vec<Spot>,
+}
+
+/// How much larger a heading is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Scale {
+    Double,
+    OneAndHalf,
+}
+
+impl Scale {
+    /// Cells for text `w` cells wide.
+    pub fn cells(self, w: usize) -> usize {
+        match self {
+            Scale::Double => w * 2,
+            // Groups of four characters in three double cells.
+            Scale::OneAndHalf => w / 4 * 6 + (w % 4 * 3).div_ceil(4) * 2,
+        }
+    }
+}
+
+/// A picture's place: its first line, the column it starts at, its cells.
+#[derive(Debug, Clone)]
+pub struct Spot {
+    pub line: usize,
+    pub col: usize,
+    pub cols: u16,
+    pub rows: u16,
+    pub path: PathBuf,
+    pub loaded: crate::picture::Loaded,
+}
+
+/// What the place a preview is drawn on can show.
+#[derive(Clone, Copy)]
+pub struct Look<'a> {
+    pub width: u16,
+    /// Larger headings.
+    pub big: bool,
+    /// Local pictures, for a file in this folder.
+    pub pictures: Option<Room<'a>>,
+}
+
+#[derive(Clone, Copy)]
+pub struct Room<'a> {
+    pub base: &'a std::path::Path,
+    /// A cell in pixels.
+    pub cell: (u16, u16),
+    pub max_rows: u16,
+    pub files: &'a std::cell::RefCell<crate::picture::Files>,
 }
 
 /// What a rendered line is part of.
@@ -83,6 +135,8 @@ pub enum LineKind {
     /// A line of a code panel; the panel starts at char column `from`
     /// (after quote bars and list indentation).
     Code { from: usize },
+    /// A line a picture is drawn on.
+    Picture,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -215,7 +269,17 @@ enum Frame {
     Item(Marker),
 }
 
-struct Renderer {
+/// Inside an image that is drawn: its alt text is not needed.
+enum Pending {
+    None,
+    Picture(PathBuf, crate::picture::Loaded),
+}
+
+struct Renderer<'a> {
+    look: Look<'a>,
+    image: Pending,
+    big: Vec<(usize, Scale)>,
+    pictures: Vec<Spot>,
     width: usize,
     out: Vec<OutLine>,
     links: Vec<LinkSpan>,
@@ -277,7 +341,19 @@ fn ordered_counts(src: &str) -> std::collections::VecDeque<u64> {
 /// Render Markdown `src` for a view `width` columns wide (at most 100: a
 /// comfortable reading width).
 pub fn render_markdown(src: &str, width: u16) -> Rendered {
-    let width = (width as usize).clamp(20, 100);
+    render(
+        src,
+        Look {
+            width,
+            big: false,
+            pictures: None,
+        },
+    )
+}
+
+/// [`render_markdown`] for a place that may show more than text.
+pub fn render(src: &str, look: Look) -> Rendered {
+    let width = (look.width as usize).clamp(20, 100);
     let mut line_starts = vec![0];
     line_starts.extend(src.match_indices('\n').map(|(i, _)| i + 1));
     let mut r = Renderer {
@@ -291,6 +367,10 @@ pub fn render_markdown(src: &str, width: u16) -> Rendered {
         link: None,
         code: None,
         table: None,
+        look,
+        image: Pending::None,
+        big: Vec::new(),
+        pictures: Vec::new(),
         line_starts,
         ordered: ordered_counts(src),
     };
@@ -311,7 +391,7 @@ pub fn render_markdown(src: &str, width: u16) -> Rendered {
         match l.kind {
             // Code panels keep their padding: it carries the background.
             LineKind::Code { .. } => text.push_str(&l.text),
-            LineKind::Text => text.push_str(l.text.trim_end()),
+            LineKind::Text | LineKind::Picture => text.push_str(l.text.trim_end()),
         }
         spans.push(l.spans);
         kinds.push(l.kind);
@@ -322,6 +402,8 @@ pub fn render_markdown(src: &str, width: u16) -> Rendered {
         kinds,
         links: r.links,
         line_map: r.line_map,
+        big: r.big,
+        pictures: r.pictures,
     }
 }
 
@@ -364,7 +446,57 @@ fn wrap_words(s: &str, w: usize) -> Vec<String> {
     out
 }
 
-impl Renderer {
+impl Renderer<'_> {
+    /// The local picture `url` names, when pictures are shown here.
+    fn local_picture(&self, url: &str) -> Pending {
+        let Some(room) = self.look.pictures.filter(|_| self.table.is_none()) else {
+            return Pending::None;
+        };
+        let name = url
+            .split(['#', '?'])
+            .next()
+            .unwrap_or(url)
+            .replace("%20", " ");
+        if name.contains("://") || name.is_empty() {
+            return Pending::None;
+        }
+        let path = room.base.join(name);
+        match room.files.borrow_mut().load(&path) {
+            Some(l) => Pending::Picture(path, l),
+            None => Pending::None,
+        }
+    }
+
+    /// Leave room for a picture.
+    fn put_picture(&mut self, path: PathBuf, loaded: crate::picture::Loaded) {
+        let Some(room) = self.look.pictures else {
+            return;
+        };
+        self.flush();
+        let mut probe = OutLine::default();
+        self.prefix(true, &mut probe);
+        let col = probe.len;
+        let max = (self.width.saturating_sub(col).max(1) as u16, room.max_rows);
+        let (cols, rows) = crate::picture::fit_inline(loaded.size, room.cell, max);
+        let line = self.out.len();
+        for r in 0..rows {
+            let mut l = std::mem::take(&mut probe);
+            if r > 0 {
+                self.prefix(false, &mut l);
+            }
+            l.kind = LineKind::Picture;
+            self.out.push(l);
+        }
+        self.pictures.push(Spot {
+            line,
+            col,
+            cols,
+            rows,
+            path,
+            loaded,
+        });
+    }
+
     fn src_line(&self, byte: usize) -> usize {
         self.line_starts.partition_point(|&s| s <= byte) - 1
     }
@@ -462,6 +594,9 @@ impl Renderer {
     }
 
     fn text(&mut self, s: &str) {
+        if matches!(self.image, Pending::Picture(..)) {
+            return;
+        }
         if let Some((_, buf)) = &mut self.code {
             buf.push_str(s);
             return;
@@ -521,6 +656,16 @@ impl Renderer {
             }
             Event::Html(h) | Event::InlineHtml(h) => {
                 let h = h.trim();
+                let src = h
+                    .contains("<img")
+                    .then(|| h.split("src=\"").nth(1)?.split('"').next())
+                    .flatten();
+                if let Some(src) = src
+                    && let Pending::Picture(path, l) = self.local_picture(src)
+                {
+                    self.put_picture(path, l);
+                    return;
+                }
                 // Comments are invisible on GitHub too.
                 if !(h.starts_with("<!--") || h.is_empty()) {
                     self.runs.push(Run {
@@ -637,14 +782,18 @@ impl Renderer {
                 self.link = Some(dest_url.to_string());
                 self.styles.push(Hl::Link);
             }
-            Tag::Image { .. } => {
-                // Images are not drawn: a placeholder with the alt text.
+            Tag::Image { dest_url, .. } => {
+                self.image = self.local_picture(&dest_url);
+                self.styles.push(Hl::Comment);
+                if matches!(self.image, Pending::Picture(..)) {
+                    return;
+                }
+                // Not shown here: a placeholder with the alt text.
                 self.runs.push(Run {
                     text: "🖼 ".into(),
                     hl: Some(Hl::Comment),
                     url: None,
                 });
-                self.styles.push(Hl::Comment);
             }
             Tag::FootnoteDefinition(label) => {
                 self.flush();
@@ -690,7 +839,23 @@ impl Renderer {
             }
             TagEnd::Heading(level) => {
                 self.styles.pop();
+                let at = self.out.len();
                 self.flush();
+                let scale = match level {
+                    HeadingLevel::H1 => Some(Scale::Double),
+                    HeadingLevel::H2 => Some(Scale::OneAndHalf),
+                    _ => None,
+                };
+                // A heading on one line that still fits when larger.
+                if let Some(scale) = scale
+                    && self.look.big
+                    && self.frames.is_empty()
+                    && self.out.len() == at + 1
+                    && scale.cells(self.out[at].text.width()) <= self.width
+                {
+                    self.big.push((at, scale));
+                    self.out.push(OutLine::default());
+                }
                 let rule = match level {
                     HeadingLevel::H1 => Some(("━", Hl::Heading)),
                     HeadingLevel::H2 => Some(("─", Hl::Rule)),
@@ -742,6 +907,10 @@ impl Renderer {
             }
             TagEnd::Image => {
                 self.styles.pop();
+                if let Pending::Picture(path, l) = std::mem::replace(&mut self.image, Pending::None)
+                {
+                    self.put_picture(path, l);
+                }
             }
             TagEnd::FootnoteDefinition => {
                 self.flush();
@@ -909,116 +1078,31 @@ impl Renderer {
     }
 }
 
-/// An SVG drawn for the terminal: two pixels per cell (`▀` with the top
-/// pixel as foreground and the bottom one as background).
+/// An image tab.
 #[derive(Debug, Clone)]
-pub struct SvgImage {
+pub struct ImageView {
     /// 1.0 fits the view; +/- zoom in steps.
     pub zoom: f32,
-    pub view: SvgView,
+    pub image: Image,
 }
 
-/// The rasterized cells, or why there are none.
 #[derive(Debug, Clone)]
-pub enum SvgView {
-    /// Rows of cells: (top, bottom) RGBA pixels.
-    Cells(Vec<Vec<([u8; 4], [u8; 4])>>),
+pub enum Image {
+    /// Not read yet.
+    None,
+    Read {
+        data: std::sync::Arc<Vec<u8>>,
+        hash: u64,
+        size: (u32, u32),
+    },
     Failed(String),
 }
 
-impl SvgImage {
+impl ImageView {
     pub fn new() -> Self {
-        SvgImage {
+        ImageView {
             zoom: 1.0,
-            view: SvgView::Cells(Vec::new()),
-        }
-    }
-}
-
-/// Rasterize `data` (SVG source) into `cols` x `rows` cells at `zoom`.
-#[cfg(feature = "svg-preview")]
-pub fn rasterize_svg(data: &[u8], cols: u16, rows: u16, zoom: f32) -> SvgView {
-    use resvg::{tiny_skia, usvg};
-    let tree = match usvg::Tree::from_data(data, &usvg::Options::default()) {
-        Ok(t) => t,
-        Err(e) => return SvgView::Failed(format!("not a valid SVG: {e}")),
-    };
-    let (pw, ph) = (cols.max(1) as u32, rows.max(1) as u32 * 2);
-    let size = tree.size();
-    let fit = (pw as f32 / size.width()).min(ph as f32 / size.height()) * zoom;
-    let (w, h) = (
-        ((size.width() * fit).ceil() as u32).clamp(1, 4096),
-        ((size.height() * fit).ceil() as u32).clamp(1, 4096),
-    );
-    let Some(mut pm) = tiny_skia::Pixmap::new(w, h) else {
-        return SvgView::Failed("image too large".into());
-    };
-    resvg::render(
-        &tree,
-        tiny_skia::Transform::from_scale(fit, fit),
-        &mut pm.as_mut(),
-    );
-    let px = |x: u32, y: u32| -> [u8; 4] {
-        if x >= w || y >= h {
-            return [0; 4];
-        }
-        let c = pm.pixel(x, y).map(|p| p.demultiply()).expect("in bounds");
-        [c.red(), c.green(), c.blue(), c.alpha()]
-    };
-    let cells = (0..h.div_ceil(2))
-        .map(|r| (0..w).map(|x| (px(x, r * 2), px(x, r * 2 + 1))).collect())
-        .collect();
-    SvgView::Cells(cells)
-}
-
-#[cfg(not(feature = "svg-preview"))]
-pub fn rasterize_svg(_: &[u8], _: u16, _: u16, _: f32) -> SvgView {
-    SvgView::Failed("this build has no SVG preview (cargo feature `svg-preview`)".into())
-}
-
-/// Draw an SVG preview centered in `area`, blending transparency over a
-/// checkerboard-free plain background.
-pub fn draw_svg(
-    buf: &mut ratatui::buffer::Buffer,
-    area: ratatui::layout::Rect,
-    img: &SvgImage,
-    theme: &crate::theme::Theme,
-) {
-    use ratatui::style::{Color, Style};
-    let bg = theme.bg;
-    let blend = |p: [u8; 4]| {
-        let a = p[3] as u16;
-        let mix = |c: u8, b: u8| ((c as u16 * a + b as u16 * (255 - a)) / 255) as u8;
-        Color::Rgb(mix(p[0], bg.0), mix(p[1], bg.1), mix(p[2], bg.2))
-    };
-    match &img.view {
-        SvgView::Failed(msg) => {
-            let y = area.y + area.height / 2;
-            let x = area.x + area.width.saturating_sub(msg.chars().count() as u16) / 2;
-            buf.set_stringn(
-                x,
-                y,
-                msg,
-                area.width as usize,
-                Style::new().fg(theme.c(theme.comment)),
-            );
-        }
-        SvgView::Cells(rows) => {
-            let h = rows.len() as u16;
-            let w = rows.first().map_or(0, Vec::len) as u16;
-            let ox = area.x + area.width.saturating_sub(w) / 2;
-            let oy = area.y + area.height.saturating_sub(h) / 2;
-            for (ry, row) in rows.iter().enumerate().take(area.height as usize) {
-                for (rx, (top, bottom)) in row.iter().enumerate().take(area.width as usize) {
-                    let (x, y) = (ox + rx as u16, oy + ry as u16);
-                    if x < area.right() && y < area.bottom() {
-                        buf[(x, y)]
-                            .set_char('▀')
-                            .set_fg(blend(*top))
-                            .set_bg(blend(*bottom));
-                    }
-                }
-            }
+            image: Image::None,
         }
     }
 }
@@ -1028,7 +1112,7 @@ fn kind_for(path: &std::path::Path) -> Option<PreviewKind> {
     let ext = path.extension()?.to_str()?.to_ascii_lowercase();
     match ext.as_str() {
         "md" | "markdown" | "mkd" => Some(PreviewKind::Markdown(Rendered::default())),
-        "svg" => Some(PreviewKind::Svg(SvgImage::new())),
+        "svg" | "png" | "jpg" | "jpeg" | "webp" => Some(PreviewKind::Image(ImageView::new())),
         _ => None,
     }
 }
@@ -1044,6 +1128,10 @@ impl App {
                 self.doc.editor.message = Some("This tab has no source file".into());
                 return;
             };
+            if crate::picture::is_raster(&src) {
+                self.doc.editor.message = Some("This image has no text to show".into());
+                return;
+            }
             match self.find_doc(|d| d.canon.as_ref() == Some(&src)) {
                 Some(i) => self.switch_to(i),
                 None => self.open_path(&src),
@@ -1051,11 +1139,16 @@ impl App {
             return;
         }
         let Some(src) = self.doc.canon.clone() else {
-            self.doc.editor.message = Some("Preview needs a Markdown or SVG file".into());
+            self.doc.editor.message = Some("Preview needs a Markdown or image file".into());
             return;
         };
+        self.open_preview(src);
+    }
+
+    /// Open (or select) the preview of `src`.
+    pub(crate) fn open_preview(&mut self, src: PathBuf) {
         let Some(kind) = kind_for(&src) else {
-            self.doc.editor.message = Some("Preview works for Markdown (.md) and SVG files".into());
+            self.doc.editor.message = Some("Preview works for Markdown (.md) and images".into());
             return;
         };
         let existing = self.find_doc(
@@ -1065,7 +1158,10 @@ impl App {
             return self.switch_to(i);
         }
         // Scroll-sync starts from the source's cursor line.
-        let src_line = self.doc.editor.cursor.line;
+        let src_line = match self.doc.canon.as_ref() == Some(&src) {
+            true => self.doc.editor.cursor.line,
+            false => 0,
+        };
         let name = src
             .file_name()
             .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
@@ -1106,14 +1202,35 @@ impl App {
                 },
             },
         };
-        if p.state == (RenderState::Fresh { rev, width }) {
+        let pictures_changed = match &p.kind {
+            PreviewKind::Markdown(r) => r
+                .pictures
+                .iter()
+                .any(|s| skink_core::DiskStamp::of(&s.path) != Some(s.loaded.stamp)),
+            PreviewKind::Image(_) => false,
+        };
+        let fresh = match p.state {
+            RenderState::Stale => false,
+            RenderState::Fresh { rev: r, width: w } => {
+                // An image file is read the same at any width.
+                r == rev && (w == width || matches!(p.kind, PreviewKind::Image(_)))
+            }
+        };
+        if fresh && !pictures_changed {
             return;
         }
+        let big = self.caps.big;
+        let pictures = self.graphics() != crate::picture::Graphics::Off;
+        let (cell, files) = (self.cell_px, &self.pictures.files);
+        let base = match &p.source {
+            Source::File(f) => f.parent().map(std::path::Path::to_path_buf),
+            Source::Help(_) | Source::Text { .. } => None,
+        };
         let data = match (&p.source, doc) {
             (Source::Help(nav), _) => self.help_source(nav).into_bytes(),
             (Source::Text { md, .. }, _) => md.clone().into_bytes(),
             (Source::File(_), Some(d)) => d.editor.buffer.text().into_bytes(),
-            (Source::File(src), None) => match std::fs::read(src) {
+            (Source::File(src), None) => match crate::picture::read(src) {
                 Ok(b) => b,
                 Err(_) => return,
             },
@@ -1128,7 +1245,17 @@ impl App {
         };
         match &mut p.kind {
             PreviewKind::Markdown(r) => {
-                *r = render_markdown(&String::from_utf8_lossy(&data), width.saturating_sub(4));
+                let look = Look {
+                    width: width.saturating_sub(4),
+                    big,
+                    pictures: base.as_deref().filter(|_| pictures).map(|base| Room {
+                        base,
+                        cell,
+                        max_rows: height.saturating_sub(2).max(4),
+                        files,
+                    }),
+                };
+                *r = render(&String::from_utf8_lossy(&data), look);
                 let (line, scroll) = (self.doc.editor.cursor.line, self.doc.editor.scroll);
                 let rendered = r.text.clone();
                 let target = match self.preview_sync {
@@ -1150,8 +1277,15 @@ impl App {
                     }
                 }
             }
-            PreviewKind::Svg(img) => {
-                img.view = rasterize_svg(&data, width, height, img.zoom);
+            PreviewKind::Image(img) => {
+                img.image = match crate::picture::size(&data) {
+                    Ok(size) => Image::Read {
+                        size,
+                        hash: crate::picture::hash(&data),
+                        data: std::sync::Arc::new(data),
+                    },
+                    Err(e) => Image::Failed(e),
+                };
             }
         }
         if let DocKind::Preview(p) = &mut self.doc.kind {
@@ -1189,17 +1323,17 @@ impl App {
         match &self.doc.kind {
             DocKind::Preview(p) => match &p.kind {
                 PreviewKind::Markdown(r) => Some(r),
-                PreviewKind::Svg(_) => None,
+                PreviewKind::Image(_) => None,
             },
             DocKind::Text | DocKind::Git(_) | DocKind::Debug(_) => None,
         }
     }
 
-    /// The active tab's SVG image, if it is an SVG preview.
-    pub(crate) fn svg_preview(&self) -> Option<&SvgImage> {
+    /// The active tab's image, if it is an image preview.
+    pub(crate) fn image_preview(&self) -> Option<&ImageView> {
         match &self.doc.kind {
             DocKind::Preview(p) => match &p.kind {
-                PreviewKind::Svg(img) => Some(img),
+                PreviewKind::Image(img) => Some(img),
                 PreviewKind::Markdown(_) => None,
             },
             DocKind::Text | DocKind::Git(_) | DocKind::Debug(_) => None,
@@ -1208,7 +1342,7 @@ impl App {
 
     /// Keys a preview handles itself: Enter follows the link under the
     /// cursor and Tab / Shift-Tab move between links (Markdown); `+` / `-`
-    /// / `0` zoom an SVG. In help, Backspace / Alt-Left go back and Esc
+    /// / `0` zoom an image. In help, Backspace / Alt-Left go back and Esc
     /// closes the tab. True when consumed.
     pub(crate) fn preview_key(&mut self, key: &skink_config::KeySpec) -> bool {
         use skink_config::Key;
@@ -1268,13 +1402,12 @@ impl App {
                 }
                 true
             }
-            (PreviewKind::Svg(img), Key::Char(c @ ('+' | '=' | '-' | '0'))) => {
+            (PreviewKind::Image(img), Key::Char(c @ ('+' | '=' | '-' | '0'))) => {
                 img.zoom = match c {
                     '0' => 1.0,
                     '-' => (img.zoom / 1.25).max(0.1),
                     _ => (img.zoom * 1.25).min(16.0),
                 };
-                p.state = RenderState::Stale;
                 true
             }
             _ => false,

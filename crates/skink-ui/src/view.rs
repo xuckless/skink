@@ -199,8 +199,8 @@ impl App {
             if status.height > 0 {
                 self.render_term_status(frame, status);
             }
-        } else if let Some(img) = self.svg_preview() {
-            crate::preview::draw_svg(frame.buffer_mut(), main, img, &self.theme);
+        } else if self.image_preview().is_some() {
+            self.render_image(frame, main);
             if status.height > 0 {
                 let diags = Diags::default();
                 self.render_doc_status(frame, status, &diags, &[]);
@@ -955,6 +955,9 @@ impl App {
             self.add_conflict_button(x, w, y, line, action);
         }
         frame.render_widget(Paragraph::new(lines), area);
+        if page && !wrapped && hscroll == 0 {
+            self.place_rendered(frame, area, gutter, &rows);
+        }
         self.render_rulers(frame, area, rows.len(), gutter, hscroll);
         self.render_sticky(frame, area, &sticky, sticky_syntax, gutter, hscroll);
         self.render_hscrollbar(frame, area, gutter, width, widest, hscroll);
@@ -1388,7 +1391,9 @@ impl App {
             .map(|(n, text)| {
                 let from = match r.kinds[n] {
                     crate::preview::LineKind::Code { from } => from,
-                    crate::preview::LineKind::Text => usize::MAX,
+                    crate::preview::LineKind::Text | crate::preview::LineKind::Picture => {
+                        usize::MAX
+                    }
                 };
                 let chars: Vec<char> = text.chars().collect();
                 let mut out = vec![Span::raw(" ")];

@@ -133,6 +133,8 @@ pub const DEFAULT_SETTINGS: &str = r#"{
     "menubar": false,
     // A row at the bottom with the most useful keys right now.
     "hints": true,
+    // Pictures in previews: "auto", "kitty", "iterm", "sixel", "blocks" or "off".
+    "images": "auto",
     "updates": "notify",
     "ai.agent": "auto",
     "ai.model": "default",
@@ -341,6 +343,8 @@ pub struct Settings {
     pub menubar: bool,
     /// A bottom row with the most useful keys for what has the focus.
     pub hints: bool,
+    /// How pictures are drawn.
+    pub images: String,
     /// Wrap long lines at the view's width.
     pub soft_wrap: bool,
     /// Wrapped lines break at spaces (else anywhere).
@@ -509,6 +513,7 @@ impl Default for Settings {
             sticky_scroll: true,
             menubar: false,
             hints: true,
+            images: "auto".into(),
             soft_wrap: false,
             word_wrap: true,
             git_gutter: true,
@@ -732,6 +737,16 @@ impl Settings {
                 },
                 ("stickyscroll", Value::Bool(b)) => s.sticky_scroll = *b,
                 ("menubar", Value::Bool(b)) => s.menubar = *b,
+                ("images", Value::String(x))
+                    if ["auto", "kitty", "iterm", "sixel", "blocks", "off"]
+                        .contains(&x.as_str()) =>
+                {
+                    s.images = x.clone()
+                }
+                ("images", _) => errs.push(
+                    "images must be \"auto\", \"kitty\", \"iterm\", \"sixel\", \"blocks\" or \"off\""
+                        .into(),
+                ),
                 ("hints", Value::Bool(b)) => s.hints = *b,
                 ("softwrap", Value::Bool(b)) => s.soft_wrap = *b,
                 ("wordwrap", Value::Bool(b)) => s.word_wrap = *b,
