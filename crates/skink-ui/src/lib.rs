@@ -25,6 +25,7 @@ mod debugview;
 mod disk;
 mod doc;
 mod docks;
+pub mod doctor;
 mod events;
 mod folding;
 mod git;

@@ -756,6 +756,44 @@ pub struct Store {
     pub target: String,
 }
 
+enum RegOp {
+    Add,
+    Delete,
+}
+
+/// The arguments that (un)register a per-user font with Windows.
+fn font_registry_args(file: &str, op: RegOp) -> Vec<String> {
+    let name = file.rsplit(['/', '\\']).next().unwrap_or(file);
+    let name = name.rsplit_once('.').map_or(name, |n| n.0);
+    let value = format!("{name} (TrueType)");
+    let key = r"HKCU\Software\Microsoft\Windows NT\CurrentVersion\Fonts";
+    let args: Vec<&str> = match op {
+        RegOp::Add => vec!["add", key, "/v", &value, "/t", "REG_SZ", "/d", file, "/f"],
+        RegOp::Delete => vec!["delete", key, "/v", &value, "/f"],
+    };
+    args.into_iter().map(str::to_owned).collect()
+}
+
+fn font_registry(file: &str, op: RegOp) -> Result<(), String> {
+    let out = std::process::Command::new("reg")
+        .args(font_registry_args(file, op))
+        .stdin(std::process::Stdio::null())
+        .output()
+        .map_err(|e| format!("reg did not run ({e})"))?;
+    match out.status.success() {
+        true => Ok(()),
+        false => Err(format!("{file} could not be registered")),
+    }
+}
+
+/// Remove a font a package placed.
+fn remove_placed(file: &str) {
+    if cfg!(windows) && !cfg!(test) {
+        let _ = font_registry(file, RegOp::Delete);
+    }
+    let _ = std::fs::remove_file(file);
+}
+
 impl Store {
     pub fn open() -> Option<Self> {
         Some(Self::at(skink_config::data_dir()?))
@@ -886,7 +924,7 @@ impl Store {
             .map(|v| texts(v, "placed"))
             .unwrap_or_default()
         {
-            let _ = std::fs::remove_file(f);
+            remove_placed(&f);
         }
         let _ = std::fs::remove_dir_all(&dir);
         let _ = std::fs::remove_dir_all(self.tool_dir(name));
@@ -1189,7 +1227,7 @@ impl Store {
         // Now replace: package, tools, fonts.
         let old = self.db().remove(&m.name);
         for f in old.as_ref().map(|v| texts(v, "placed")).unwrap_or_default() {
-            let _ = std::fs::remove_file(f);
+            remove_placed(&f);
         }
         let dest = self.pkg_dir(&m.name);
         let staged = self.data.join("packages").join(format!(".{}.new", m.name));
@@ -1247,12 +1285,16 @@ impl Store {
                 dir.map_or_else(|| "your font folder".into(), |d| d.to_string()),
             ));
         }
-        if !placed.is_empty() && cfg!(windows) {
-            // Per-user fonts also need a registry entry; not done yet.
-            notes.push(
-                "Windows: open each font in that folder and choose Install so terminals list it"
-                    .into(),
-            );
+        if !placed.is_empty() && cfg!(windows) && !cfg!(test) {
+            for f in &placed {
+                if let Err(e) = font_registry(f, RegOp::Add) {
+                    notes.push(format!(
+                        "{e}; open the font in that folder and choose Install"
+                    ));
+                    break;
+                }
+            }
+            notes.push("Sign out and in if your terminal does not list the fonts yet".into());
         }
         if !placed.is_empty() && cfg!(target_os = "linux") {
             let ran = update::have("fc-cache").then(|| {

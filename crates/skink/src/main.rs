@@ -10,6 +10,7 @@ const USAGE: &str = "usage: skink [--version] [--scratch|--project] [path[:line[
        skink --upgrade [--check] [--version X]   (also: skink upgrade ...)
        skink ssh [user@]host[:port][:path] | NAME   (edit on another machine)
        skink --install NAME|owner/repo[/package][@tag]|DIR|. [-y]   (packages)
+       skink --doctor                            (check this terminal and machine)
        skink --uninstall NAME | --list | --search TEXT | --update-packages
   path may be a file or a directory (several open as tabs; further
   directories join the file tree); no path inside a project restores
@@ -109,6 +110,10 @@ fn main() -> ExitCode {
             }
             "--help" | "-h" => {
                 println!("{USAGE}");
+                return ExitCode::SUCCESS;
+            }
+            "--doctor" => {
+                print!("{}", skink_ui::doctor::report());
                 return ExitCode::SUCCESS;
             }
             "--scratch" => flag = ModeFlag::Scratch,

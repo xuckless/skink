@@ -1002,6 +1002,13 @@ pub static COMMANDS: &[Cmd] = &[
         },
     },
     Cmd {
+        name: "setup",
+        aliases: &["doctor"],
+        args: "[fix CHECK]",
+        about: "check colours, keys, font, clipboard, language servers and AI agents, with fixes",
+        run: |app, args| app.setup_cmd(args),
+    },
+    Cmd {
         name: "keys",
         aliases: &["keybindings"],
         args: "[ACTION]",

@@ -625,3 +625,10 @@ fn a_font_whose_files_are_not_in_the_download_fails_the_install() {
     assert!(s.installed().is_empty(), "nothing half-installed");
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn fonts_are_registered_with_windows_by_file_name() {
+    let args = font_registry_args(r"C:\Users\me\Fonts\Hack-Bold.ttf", RegOp::Add);
+    assert_eq!(args[3], "Hack-Bold (TrueType)");
+    assert_eq!(args[7], r"C:\Users\me\Fonts\Hack-Bold.ttf");
+}

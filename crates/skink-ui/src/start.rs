@@ -30,6 +30,7 @@ const ACTIONS: &[(&str, &str)] = &[
     ("Packages", ":packages"),
     ("Theme", ":theme"),
     ("Settings", ":settings"),
+    ("Setup check", ":setup"),
     ("Help", ":help"),
 ];
 

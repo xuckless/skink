@@ -10,6 +10,10 @@
 | `:bindings` | bindings.json as text |
 | `:reload` | apply the files again, and reload installed packages |
 
+## Setup check
+
+`:setup` (or `skink --doctor` in a shell) checks full colour, the keyboard protocol, the icon font, the clipboard, language servers for this project and AI agents. In `:setup`, Enter on a line fixes it: it installs the package, runs the shown command in a terminal tab, or copies the lines for your config file.
+
 ## The settings screen
 
 Type to search (names, descriptions, values). Each setting shows its value and where it comes from: default, settings.json or project.
