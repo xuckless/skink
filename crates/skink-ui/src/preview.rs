@@ -1517,7 +1517,7 @@ impl App {
     }
 
     /// Open a link: web links in the system browser, relative paths as files.
-    fn open_link(&mut self, url: &str, base: Option<&std::path::Path>) {
+    pub(crate) fn open_link(&mut self, url: &str, base: Option<&std::path::Path>) {
         let is_web = url.contains("://") || url.starts_with("mailto:");
         if !is_web {
             let path = url.split('#').next().unwrap_or(url);
@@ -1527,10 +1527,15 @@ impl App {
             let p = base.map_or_else(|| PathBuf::from(path), |b| b.join(path));
             return self.open_path(&p);
         }
+        let Some(url) = crate::screen::safe_url(url) else {
+            self.doc.editor.message = Some("That link cannot be opened".into());
+            return;
+        };
         let (cmd, args): (&str, Vec<&str>) = if cfg!(target_os = "macos") {
             ("open", vec![url])
         } else if cfg!(windows) {
-            ("cmd", vec!["/C", "start", "", url])
+            // Not `cmd /C start`: there `&` in a link would run a command.
+            ("rundll32", vec!["url.dll,FileProtocolHandler", url])
         } else {
             ("xdg-open", vec![url])
         };

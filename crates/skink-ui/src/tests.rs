@@ -4206,7 +4206,17 @@ fn right_click_opens_a_menu_for_what_was_clicked() {
     };
     let main = a.areas.main;
     let tab_x = a.tab_hits[0].x0 + 2;
+    let crumb = |a: &App, spot| {
+        let menu = crate::tabs::Crumb::Menu(spot);
+        a.crumb_hits.iter().find(|h| h.2 == menu).unwrap().0
+    };
+    let status = a.areas.status.y;
+    let format_x = crumb(&a, crate::context::Spot::Format);
+    let server_x = a.areas.status.right() - 2;
     for (name, col, row, entry) in [
+        ("gutter", main.x, main.y, "Log message here"),
+        ("format", format_x, status, "Use CRLF line endings"),
+        ("server", server_x, status, "Restart language server"),
         ("text", main.x + 6, main.y, "Go to definition"),
         ("tree", 3, a.areas.tree.y + 3, "Rename\u{2026}"),
         ("tab", tab_x, 0, "Close others"),
@@ -4219,6 +4229,37 @@ fn right_click_opens_a_menu_for_what_was_clicked() {
         assert!(matches!(a.overlay, Overlay::None), "{name}");
     }
     assert_eq!(a.doc.title(), "a.txt", "the clicked tab was selected");
+    // Entries that do not apply are left out.
+    let entries = |a: &mut App, spot| -> Vec<&str> {
+        a.open_context(spot, ratatui::layout::Position::ORIGIN);
+        let Overlay::Context(c) = &a.overlay else {
+            unreachable!()
+        };
+        c.labels()
+    };
+    use crate::context::Spot;
+    a.doc.editor.set_text("see https://x.y\n");
+    let plain = entries(&mut a, Spot::Text);
+    assert_eq!(plain[0], "Cut", "{plain:?}");
+    assert!(!plain.contains(&"Sort lines"));
+    assert!(!entries(&mut a, Spot::Gutter).contains(&"Stage change"));
+    a.doc.editor.goto(Some(1), Some(7));
+    assert_eq!(entries(&mut a, Spot::Text)[..2], ["Open link", "Copy link"]);
+    a.run_chain("SelectAll");
+    assert!(entries(&mut a, Spot::Text).contains(&"Sort lines"));
+    assert!(entries(&mut a, Spot::Refactor).contains(&"Extract variable"));
+    a.run_chain("Undo");
+    a.run_chain("TreeSearch");
+    assert!(
+        matches!(&a.overlay, Overlay::Prompt(p)
+            if matches!(&p.kind, crate::prompt::PromptKind::ProjectSearch { roots } if *roots == [d.clone()])),
+        "the tree's folder is the scope"
+    );
+    a.set_overlay(Overlay::None);
+    a.run_chain("CopyRelativePath");
+    assert!(a.doc.editor.message.as_deref().unwrap().ends_with("a.txt"));
+    a.run_command("set indent=2");
+    assert_eq!(a.doc.editor.tab_width, 2);
     // Clicking an entry runs it.
     press(&mut a, MouseButton::Right, tab_x, 0);
     let s = screen(&mut a, 90, 24);
@@ -4233,7 +4274,11 @@ fn clicking_the_path_lists_the_files_beside_it() {
     let d = disk_dir("crumbs");
     let mut a = app_with_files(&d, 2);
     screen(&mut a, 90, 10);
-    let (x0, ..) = a.crumb_hits[0];
+    let (x0, ..) = *a
+        .crumb_hits
+        .iter()
+        .find(|h| h.2 == crate::tabs::Crumb::File)
+        .unwrap();
     a.handle_mouse(MouseEvent {
         kind: MouseEventKind::Down(MouseButton::Left),
         column: x0,

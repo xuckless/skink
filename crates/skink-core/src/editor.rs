@@ -1342,6 +1342,29 @@ impl Editor {
         };
     }
 
+    /// Rewrite every line's indentation with tabs or spaces, same columns.
+    pub fn reindent(&mut self, to: crate::smart::Indent) {
+        let w = self.tab_width.max(1);
+        let edits = (0..self.buffer.len_lines())
+            .filter_map(|l| {
+                let line = self.buffer.line_text(l);
+                let old: String = line.chars().take_while(|c| " \t".contains(*c)).collect();
+                let cols = old.chars().fold(0, |n, c| match c {
+                    '\t' => (n / w + 1) * w,
+                    _ => n + 1,
+                });
+                let new = match to {
+                    crate::smart::Indent::Spaces => " ".repeat(cols),
+                    crate::smart::Indent::Tabs => "\t".repeat(cols / w) + &" ".repeat(cols % w),
+                };
+                let at = self.buffer.line_to_char(l);
+                (new != old).then(|| (at, at + old.len(), new))
+            })
+            .collect();
+        self.apply_edits(edits);
+        self.indent = to;
+    }
+
     /// Apply non-overlapping edits given as char `(start, end, text)` against
     /// the current text (an LSP format result, a code action) as one undo
     /// step. The cursor keeps its place relative to the surrounding text.
@@ -1424,6 +1447,21 @@ impl Editor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reindent_keeps_columns() {
+        use crate::smart::Indent::{Spaces, Tabs};
+        for (text, to, want) in [
+            ("\ta\n  \tb\nc", Spaces, "    a\n    b\nc"),
+            ("    a\n      b\n", Tabs, "\ta\n\t  b\n"),
+            ("\ta x\ty", Tabs, "\ta x\ty"),
+        ] {
+            let mut e = Editor::new(Buffer::from_text(text));
+            e.reindent(to);
+            assert_eq!(e.buffer.text(), want);
+            assert_eq!(e.indent, to);
+        }
+    }
 
     #[test]
     fn apply_edits_is_one_undo_step_and_keeps_the_cursor() {

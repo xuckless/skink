@@ -27,6 +27,8 @@ Alt-P (or `:recent`) lists tabs, recent and project files. A first character swi
 
 ## Refactoring
 
+Ctrl-Alt-Shift-T (or `:refactorthis`, for terminals that cannot send that key) lists the refactorings for the code at the cursor in one menu: rename, extract, what the language server offers (`:refactorings`), safe delete, move, structural search, AI.
+
 Edits to several files open the refactor preview: files and hunks with checkboxes and a side-by-side diff. Up/Down move, Space toggles, `a` all, `n` none, Enter applies (one undo step per file), Esc cancels.
 
 | Command | Does |

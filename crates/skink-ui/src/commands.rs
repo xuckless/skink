@@ -443,9 +443,25 @@ pub static COMMANDS: &[Cmd] = &[
     Cmd {
         name: "set",
         aliases: &[],
-        args: "eol=lf|crlf | softwrap[=on|off] | nosoftwrap",
-        about: "set a file option: line endings (written on the next save), soft wrap",
+        args: "eol=lf|crlf | indent=tabs|N | softwrap[=on|off] | nosoftwrap",
+        about: "set a file option: line endings (written on the next save), what Tab inserts, soft wrap",
         run: |app, args| {
+            if let Some(v) = args.first().and_then(|a| a.strip_prefix("indent=")) {
+                let ed = app.editor_mut();
+                ed.message = Some(match (v, v.parse::<usize>()) {
+                    ("tabs", _) => {
+                        ed.indent = skink_core::Indent::Tabs;
+                        "Indents with tabs".into()
+                    }
+                    (_, Ok(n @ 1..=16)) => {
+                        ed.indent = skink_core::Indent::Spaces;
+                        ed.tab_width = n;
+                        format!("Indents with {n} spaces")
+                    }
+                    _ => "usage: set indent=tabs, or 1 to 16 spaces: set indent=4".into(),
+                });
+                return;
+            }
             let le = match args.first().copied() {
                 Some("eol=lf") => skink_core::LineEnding::Lf,
                 Some("eol=crlf") => skink_core::LineEnding::CrLf,
@@ -456,8 +472,10 @@ pub static COMMANDS: &[Cmd] = &[
                     return app.set_soft_wrap(false);
                 }
                 _ => {
-                    app.editor_mut().message =
-                        Some("usage: set eol=lf|crlf, set softwrap, set nosoftwrap".into());
+                    app.editor_mut().message = Some(
+                        "usage: set eol=lf|crlf, set indent=tabs|4, set softwrap, set nosoftwrap"
+                            .into(),
+                    );
                     return;
                 }
             };
@@ -465,6 +483,30 @@ pub static COMMANDS: &[Cmd] = &[
             app.editor_mut().save_rules.eol = None;
             app.editor_mut().buffer.set_line_ending(le);
         },
+    },
+    Cmd {
+        name: "reindent",
+        aliases: &[],
+        args: "spaces|tabs",
+        about: "rewrite the file's indentation with spaces or tabs",
+        run: |app, args| {
+            let to = match args.first().copied() {
+                Some("spaces") => skink_core::Indent::Spaces,
+                Some("tabs") => skink_core::Indent::Tabs,
+                _ => {
+                    app.editor_mut().message = Some("usage: reindent spaces|tabs".into());
+                    return;
+                }
+            };
+            app.editor_mut().reindent(to);
+        },
+    },
+    Cmd {
+        name: "refactorings",
+        aliases: &[],
+        args: "",
+        about: "the refactorings the language server offers at the cursor",
+        run: |app, _| app.ask_actions(crate::intel::Want::Refactorings),
     },
     Cmd {
         name: "encoding",
@@ -1358,6 +1400,71 @@ pub static APP_ACTIONS: &[AppAction] = &[
         name: "TreeCopyRelativePath",
         about: "File tree: copy the selected entry's path inside the project",
         run: |app| app.copy_tree_path(true),
+    },
+    AppAction {
+        name: "CopyPath",
+        about: "Copy the file's path",
+        run: |app| app.copy_doc_path(false),
+    },
+    AppAction {
+        name: "CopyRelativePath",
+        about: "Copy the file's path inside the project",
+        run: |app| app.copy_doc_path(true),
+    },
+    AppAction {
+        name: "RevealInTree",
+        about: "Show the file in the file tree",
+        run: App::reveal_in_tree,
+    },
+    AppAction {
+        name: "OpenLink",
+        about: "Open the link at the cursor",
+        run: App::open_link_here,
+    },
+    AppAction {
+        name: "CopyLink",
+        about: "Copy the link at the cursor",
+        run: App::copy_link_here,
+    },
+    AppAction {
+        name: "RefactorThis",
+        about: "Every refactoring for the code at the cursor, in one menu",
+        run: App::refactor_this,
+    },
+    AppAction {
+        name: "TreeOpenRight",
+        about: "File tree: open the selected file in a split to the right",
+        run: App::tree_open_right,
+    },
+    AppAction {
+        name: "TreeCompare",
+        about: "File tree: compare the selected file with the open one",
+        run: App::tree_compare,
+    },
+    AppAction {
+        name: "TreeSearch",
+        about: "File tree: search in the selected folder",
+        run: App::tree_search,
+    },
+    AppAction {
+        name: "TreeTerminal",
+        about: "File tree: open a terminal in the selected folder",
+        run: App::tree_terminal,
+    },
+    AppAction {
+        name: "TreeDiff",
+        about: "File tree: the selected file's git changes",
+        run: App::tree_diff,
+    },
+    AppAction {
+        name: "TreeStage",
+        about: "File tree: stage the selected file",
+        run: App::tree_stage,
+    },
+    AppAction {
+        name: "TreeRevert",
+        about: "File tree: put git's version of the selected file in its tab (unsaved)",
+        run: App::tree_revert,
     },
     AppAction {
         name: "AddTab",

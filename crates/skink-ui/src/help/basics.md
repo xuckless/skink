@@ -34,7 +34,7 @@ Some terminals cannot send every key. Skink hides those keys from hints, menus a
 | Ctrl-Q | close the tab; the last file tab quits |
 | Ctrl-Shift-T | reopen the file closed last (`:reopenclosedtab`; the key needs the kitty keyboard protocol) |
 
-Click a tab to select it, its × or a middle-click to close it. Right-click a tab to close the others or those to its right, pin it, or split. Closing several tabs leaves pinned ones, unsaved files and running programs open. Pinned tabs sit on the left and close only with Ctrl-Q.
+Click a tab to select it, its × or a middle-click to close it. Right-click a tab to close the others or those to its right, pin it, split, copy its path, or show it in the file tree. Closing several tabs leaves pinned ones, unsaved files and running programs open. Pinned tabs sit on the left and close only with Ctrl-Q.
 
 In the status line, click the file's path for the files beside it, or a definition (`impl Foo › fn bar`) for the definitions beside that one.
 

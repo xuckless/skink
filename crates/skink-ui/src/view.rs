@@ -6,6 +6,7 @@
 //! next input event needs (areas, tab hit boxes, horizontal scroll) and the
 //! lazily updated syntax tree.
 
+use crate::context::Spot;
 use crate::inline::{self, Inline};
 use crate::tabs::{Crumb, Pin};
 use crate::{
@@ -1814,10 +1815,12 @@ impl App {
             left.push(Span::styled(text, self.st(color)));
         }
         if let Some(br) = &self.doc.git_branch {
+            let x0 = end(&left);
             left.push(Span::styled(
                 format!("  {} {br}", self.icons.branch()),
                 self.st(t.purple),
             ));
+            hits.push((x0, end(&left), Crumb::Menu(Spot::Branch)));
         }
         // Relative to the project when inside it; render_status_line cuts
         // the left side (not line:col on the right) when it does not fit.
@@ -1927,6 +1930,7 @@ impl App {
         if let skink_core::Access::ReadOnly(_) = b.access() {
             right.push(Span::styled("RO ", self.st(t.yellow)));
         }
+        let format_at = right.len();
         if let Some(enc) = b.encoding().label() {
             right.push(Span::styled(format!("{enc} "), self.st(t.comment)));
         }
@@ -1934,6 +1938,7 @@ impl App {
             format!("{} ", b.line_ending().label()),
             self.st(t.comment),
         ));
+        let format_end = right.len();
         if let Some(p) = b.path() {
             let lang = self
                 .doc
@@ -1962,6 +1967,14 @@ impl App {
             t.bg_dark,
         ));
         right.push(Span::raw(" "));
+        // The right side is drawn over a left side that is too long.
+        let from = |i: usize| {
+            let w: usize = right[i..].iter().map(|s| s.content.width()).sum();
+            area.right().saturating_sub(w as u16).max(area.x)
+        };
+        let format = (from(format_at), from(format_end));
+        hits.insert(0, (format.0, format.1, Crumb::Menu(Spot::Format)));
+        hits.insert(1, (from(0), area.right(), Crumb::Menu(Spot::Server)));
         self.render_status_line(frame, area, left, right);
         self.crumb_hits = hits;
     }

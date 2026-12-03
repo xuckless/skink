@@ -4,7 +4,7 @@
 //! keep F10 for their programs); `"menubar": true` keeps the bar on screen,
 //! where the mouse opens it. Hidden, it costs no row.
 
-use crate::{App, Overlay};
+use crate::{App, Overlay, context::When};
 use ratatui::{
     Frame,
     crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind},
@@ -20,10 +20,16 @@ use unicode_width::UnicodeWidthStr;
 pub struct Entry {
     pub label: &'static str,
     pub run: &'static str,
+    pub when: When,
 }
 
 pub const fn e(label: &'static str, run: &'static str) -> Entry {
-    Entry { label, run }
+    w(When::Always, label, run)
+}
+
+/// An entry a right-click menu lists only where it applies.
+pub const fn w(when: When, label: &'static str, run: &'static str) -> Entry {
+    Entry { label, run, when }
 }
 
 pub const SEP: Entry = e("", "");
@@ -140,6 +146,7 @@ pub static MENUS: &[(&str, &[Entry])] = &[
             e("Show hover", "Hover"),
             e("Code actions", "CodeActions"),
             e("Rename symbol", "RenameSymbol"),
+            e("Refactor this…", "RefactorThis"),
             SEP,
             e("AI prompt", "AiPrompt"),
             e("Agent panel", "AgentPanel"),
@@ -211,7 +218,7 @@ pub static MENUS: &[(&str, &[Entry])] = &[
 /// An open list of entries with one highlighted (never a separator): a menu
 /// of the bar, or a right-click menu.
 pub struct Dropdown {
-    pub entries: &'static [Entry],
+    pub entries: Vec<&'static Entry>,
     pub item: usize,
     /// The entry rows from the last frame (y, entry), for the mouse.
     hits: Vec<(u16, usize)>,
@@ -227,7 +234,18 @@ pub enum DropKey {
 }
 
 impl Dropdown {
-    pub fn new(entries: &'static [Entry]) -> Self {
+    /// Separators with nothing on one side are dropped.
+    pub fn new(all: impl Iterator<Item = &'static Entry>) -> Self {
+        let blank = |e: Option<&&Entry>| e.is_none_or(|e| e.label.is_empty());
+        let mut entries: Vec<&'static Entry> = Vec::new();
+        for entry in all {
+            if !entry.label.is_empty() || !blank(entries.last()) {
+                entries.push(entry);
+            }
+        }
+        if blank(entries.last()) {
+            entries.pop();
+        }
         Self {
             entries,
             item: 0,
@@ -298,7 +316,7 @@ impl Dropdown {
         keys: &[String],
     ) {
         let full = frame.area();
-        let entries = self.entries;
+        let entries = &self.entries;
         let lw = entries.iter().map(|e| e.label.width()).max().unwrap_or(4);
         let kw = keys.iter().map(|k| k.width()).max().unwrap_or(0);
         let width = ((lw + kw + 6) as u16).min(full.width);
@@ -368,7 +386,7 @@ impl Menu {
     pub fn new(menu: usize) -> Self {
         Self {
             menu: menu.min(MENUS.len() - 1),
-            list: Dropdown::new(MENUS[menu.min(MENUS.len() - 1)].1),
+            list: Dropdown::new(MENUS[menu.min(MENUS.len() - 1)].1.iter()),
         }
     }
 

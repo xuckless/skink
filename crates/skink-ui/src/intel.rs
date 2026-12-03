@@ -78,6 +78,8 @@ pub enum Want {
     References,
     Format(AfterFormat),
     CodeActions,
+    /// Only the `refactor.*` actions.
+    Refactorings,
     /// Quietly check whether the cursor line has code actions (lightbulb).
     Bulb(BulbAt),
     /// Documentation for completion item `index` (lazy resolve).
@@ -378,6 +380,10 @@ impl App {
                 }
             }
             (Want::CodeActions, Answer::Actions(acts)) => self.show_code_actions(acts),
+            (Want::Refactorings, Answer::Actions(mut acts)) => {
+                acts.retain(|a| a.kind.as_deref().is_some_and(|k| k.starts_with("refactor")));
+                self.show_code_actions(acts);
+            }
             (Want::Resolve(i), Answer::Resolved(doc)) => self.resolved(i, doc),
             (Want::Bulb(at), Answer::Actions(acts)) => {
                 self.intel.bulb = Bulb::Known {
@@ -1097,6 +1103,10 @@ impl App {
     }
 
     pub(crate) fn code_actions(&mut self) {
+        self.ask_actions(Want::CodeActions);
+    }
+
+    pub(crate) fn ask_actions(&mut self, want: Want) {
         let ed = &self.doc.editor;
         let (s, e) = ed
             .selection()
@@ -1111,7 +1121,7 @@ impl App {
                 .collect(),
             _ => Vec::new(),
         };
-        self.ask(Want::CodeActions, Ask::CodeActions(range, diags));
+        self.ask(want, Ask::CodeActions(range, diags));
     }
 
     fn show_code_actions(&mut self, mut acts: Vec<CodeAction>) {

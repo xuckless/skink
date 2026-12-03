@@ -678,6 +678,9 @@ impl App {
             if matches!(m.kind, MouseEventKind::Down(MouseButton::Left)) {
                 self.crumb_click(m.column);
             }
+            if matches!(m.kind, MouseEventKind::Down(MouseButton::Right)) {
+                self.crumb_menu(m.column);
+            }
             return;
         }
         if self.pane_mouse(m) {
@@ -820,9 +823,15 @@ impl App {
             MouseEventKind::ScrollDown => ed.scroll_by(WHEEL_LINES as isize),
             MouseEventKind::Down(MouseButton::Right) => {
                 let gutter = self.gutter_width();
+                let in_gutter = (col as usize) < gutter;
+                let editable = !self.doc.editor.buffer.is_read_only();
                 let vrow = self.vrow_at_row(row as usize, self.areas.main.height as usize);
                 if let Some(r) = vrow {
                     let col = self.col_at(&r, (col as usize).saturating_sub(gutter));
+                    if in_gutter && editable && self.rendered_preview().is_none() {
+                        self.doc.editor.click(r.line, 0, false);
+                        return self.open_context(Spot::Gutter, Position::new(m.column, m.row + 1));
+                    }
                     let ed = &mut self.doc.editor;
                     let at = ed.idx(Cursor { line: r.line, col });
                     // A click inside the selection keeps it.
@@ -830,9 +839,9 @@ impl App {
                         ed.click(r.line, col, false);
                     }
                 }
-                let spot = match self.doc.editor.buffer.is_read_only() {
-                    true => Spot::View,
-                    false => Spot::Text,
+                let spot = match editable {
+                    true => Spot::Text,
+                    false => Spot::View,
                 };
                 self.open_context(spot, Position::new(m.column, m.row + 1));
             }

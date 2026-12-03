@@ -285,6 +285,8 @@ pub const DEFAULT_BINDINGS: &[(&str, &str)] = &[
     ("Alt-A", "AgentPanel"),
     ("Alt-E", "AgentSendErrors"),
     ("Alt-R", "RenameSymbol"),
+    // Needs the kitty keyboard protocol (else it arrives as Ctrl-Alt-T).
+    ("CtrlAltShift-t", "RefactorThis"),
     ("F6", "DebugPause|NextDiagnostic"),
     ("ShiftF6", "PreviousDiagnostic"),
     // F5 debugs (start / continue); zoom stays on Alt-Z (macOS Option is

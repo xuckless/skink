@@ -113,6 +113,31 @@ fn marks_stage_unstage_and_revert_a_hunk() {
 }
 
 #[test]
+fn the_tree_menu_stages_and_reverts_the_selected_file() {
+    let dir = repo("treemenu");
+    std::fs::write(dir.join("f.txt"), "changed\n").unwrap();
+    let mut a = open(&dir);
+    a.set_tree_root(dir.clone(), true);
+    a.tree_mut().unwrap().reveal(&dir.join("f.txt"));
+    a.run_chain("TreeRevert");
+    assert_eq!(a.doc.editor.buffer.text(), "one\ntwo\nthree\nfour\n");
+    assert_eq!(
+        std::fs::read_to_string(dir.join("f.txt")).unwrap(),
+        "changed\n",
+        "unsaved"
+    );
+    a.run_chain("Undo");
+    assert_eq!(a.doc.editor.buffer.text(), "changed\n");
+    a.run_chain("TreeStage");
+    a.poll_git();
+    assert_eq!(
+        git(&dir, &["diff", "--cached", "--name-only"]).trim(),
+        "f.txt"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn panel_commit_draft_branches_and_tree_colours() {
     let dir = repo("panel");
     std::fs::write(dir.join("new.txt"), "n\n").unwrap();

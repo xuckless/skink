@@ -321,6 +321,10 @@ fn rows(query: &Query, found: &[FileHits], state: &str) -> Vec<(String, Option<J
 impl App {
     /// Open the project-search bar, pre-filled with the selection.
     pub fn project_search_prompt(&mut self) {
+        self.search_prompt_in(self.roots());
+    }
+
+    pub(crate) fn search_prompt_in(&mut self, roots: Vec<PathBuf>) {
         let seed = self
             .doc
             .editor
@@ -328,7 +332,7 @@ impl App {
             .filter(|s| !s.contains('\n'))
             .unwrap_or_default();
         let label = search_label(&self.doc.editor.search_opts);
-        self.open_prompt(PromptKind::ProjectSearch, &label, &seed);
+        self.open_prompt(PromptKind::ProjectSearch { roots }, &label, &seed);
     }
 
     /// Start searching the project for `text` with the find-bar toggles.

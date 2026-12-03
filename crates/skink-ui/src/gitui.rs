@@ -466,7 +466,7 @@ impl App {
 
     /// Run git in `root` on a worker; the result is reported and every git
     /// view refreshed.
-    fn git_op(&mut self, what: &str, root: PathBuf, args: Vec<String>) {
+    pub(crate) fn git_op(&mut self, what: &str, root: PathBuf, args: Vec<String>) {
         let what = what.to_owned();
         self.editor_mut().message = Some(format!("{what}…"));
         self.git_spawn(move || {
@@ -945,7 +945,7 @@ impl App {
     }
 
     /// The hunk at the cursor: unstaged first, then staged.
-    fn hunk_here(&mut self) -> Option<(Hunk, bool)> {
+    pub(crate) fn hunk_here(&mut self) -> Option<(Hunk, bool)> {
         let line = self.doc.editor.cursor.line;
         let h = self.fresh_hunks()?;
         h.unstaged

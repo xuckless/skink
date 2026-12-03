@@ -20,7 +20,7 @@ When the tree has the keys its title says "(focused)", its border and selection 
 | < / > | narrower / wider (or drag the border) |
 | q / Esc, h | back to the editor, hide |
 
-Right-click an entry for the same actions in a menu.
+Right-click an entry for the same actions in a menu, plus: open in a split, compare with the open file, search in this folder, open a terminal here, and show, stage or revert its git changes. Revert puts git's version in the file's tab unsaved, so Ctrl-Z undoes it.
 
 Commands: `:new PATH` `:mkdir PATH` `:tree collapse|expand|hide|hidden` `:hidden`.
 

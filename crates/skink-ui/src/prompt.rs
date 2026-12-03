@@ -37,8 +37,10 @@ pub enum PromptKind {
     },
     /// Live filter of the file tree.
     TreeFilter,
-    /// Text to search the whole project for (Alt-R/C/W toggle like Find).
-    ProjectSearch,
+    /// Text to search `roots` for (Alt-R/C/W toggle like Find).
+    ProjectSearch {
+        roots: Vec<PathBuf>,
+    },
     /// Name of a new file or folder inside `dir` (`a` / `A` in the tree).
     New {
         what: NewEntry,
@@ -387,7 +389,7 @@ impl App {
                 return;
             }
         }
-        if p.kind == PromptKind::ProjectSearch && alt {
+        if matches!(p.kind, PromptKind::ProjectSearch { .. }) && alt {
             let opts = &mut self.doc.editor.search_opts;
             let toggled = match ev.code {
                 KeyCode::Char('r') => {
@@ -644,7 +646,7 @@ impl App {
             }
             PromptKind::Choice(_) => {}
             PromptKind::Rename { from } => self.finish_rename(&from, input),
-            PromptKind::ProjectSearch => self.start_project_search(&p.input),
+            PromptKind::ProjectSearch { roots } => self.search_in(roots, &p.input),
             PromptKind::TreeFilter => {
                 self.set_tree_filter(Some(input));
                 self.set_sidebar_view(crate::SidebarView::Focused);

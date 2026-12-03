@@ -29,6 +29,9 @@ pub enum Crumb {
     File,
     /// Level `n` of the definitions around the cursor: its siblings.
     Scope(usize),
+    /// Parts with a menu: the git branch, encoding and line endings, the
+    /// language server.
+    Menu(crate::context::Spot),
 }
 
 impl App {
@@ -220,16 +223,32 @@ impl App {
     }
 
     /// A click on the status line.
-    pub(crate) fn crumb_click(&mut self, col: u16) {
-        let hit = self
-            .crumb_hits
+    fn crumb_at(&self, col: u16) -> Option<Crumb> {
+        self.crumb_hits
             .iter()
             .find(|(x0, x1, _)| (*x0..*x1).contains(&col))
-            .map(|h| h.2);
-        match hit {
+            .map(|h| h.2)
+    }
+
+    pub(crate) fn crumb_click(&mut self, col: u16) {
+        match self.crumb_at(col) {
             Some(Crumb::File) => self.sibling_files(),
             Some(Crumb::Scope(n)) => self.sibling_symbols_at(n),
+            Some(Crumb::Menu(_)) => self.crumb_menu(col),
             None => {}
+        }
+    }
+
+    pub(crate) fn crumb_menu(&mut self, col: u16) {
+        let spot = match self.crumb_at(col) {
+            Some(Crumb::Menu(spot)) => spot,
+            Some(Crumb::File) => crate::context::Spot::Tab,
+            Some(Crumb::Scope(_)) | None => return,
+        };
+        let status = self.areas.status.y;
+        self.open_context(spot, ratatui::layout::Position::new(col, status));
+        if let crate::Overlay::Context(c) = &mut self.overlay {
+            c.open_above(status);
         }
     }
 }
