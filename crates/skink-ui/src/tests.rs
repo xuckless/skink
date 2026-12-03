@@ -4252,7 +4252,7 @@ fn right_click_opens_a_menu_for_what_was_clicked() {
     a.run_chain("TreeSearch");
     assert!(
         matches!(&a.overlay, Overlay::Prompt(p)
-            if matches!(&p.kind, crate::prompt::PromptKind::ProjectSearch { roots } if *roots == [d.clone()])),
+            if matches!(&p.kind, crate::prompt::PromptKind::ProjectSearch { roots } if *roots == [doc::canonical(&d)])),
         "the tree's folder is the scope"
     );
     a.set_overlay(Overlay::None);
