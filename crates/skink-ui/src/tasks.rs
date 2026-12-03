@@ -382,6 +382,7 @@ fn diag(line: usize, col: usize, sev: Severity, msg: &str, source: &str) -> Diag
         message: msg.trim().to_owned(),
         source: Some(source.to_owned()),
         code: None,
+        tags: Vec::new(),
     }
 }
 

@@ -915,6 +915,36 @@ impl LspClient {
         })
     }
 
+    pub fn document_highlights(
+        &self,
+        path: &Path,
+        pos: Position,
+    ) -> Result<Pending<Vec<Highlight>>> {
+        let (uri, params) = self.pos_params(path, pos)?;
+        self.request_with("textDocument/documentHighlight", params, move |v, sh| {
+            sh.with_resolver(|r| wire::highlights(r, &uri, v))
+        })
+    }
+
+    pub fn semantic_tokens(&self, path: &Path) -> Result<Pending<Vec<SemanticToken>>> {
+        let (uri, td) = self.doc_params(path)?;
+        let legend = wire::Legend::of(self.capabilities());
+        self.request_with(
+            "textDocument/semanticTokens/full",
+            json!({"textDocument": td}),
+            move |v, sh| Ok(sh.with_resolver(|r| wire::semantic_tokens(r, &uri, &v, &legend))),
+        )
+    }
+
+    pub fn document_colors(&self, path: &Path) -> Result<Pending<Vec<ColorAt>>> {
+        let (uri, td) = self.doc_params(path)?;
+        self.request_with(
+            "textDocument/documentColor",
+            json!({"textDocument": td}),
+            move |v, sh| sh.with_resolver(|r| wire::colors(r, &uri, v)),
+        )
+    }
+
     /// `textDocument/foldingRange`: line spans, sorted, empty ones dropped.
     pub fn folding_ranges(&self, path: &Path) -> Result<Pending<Vec<FoldingRange>>> {
         let (_, td) = self.doc_params(path)?;
@@ -1032,7 +1062,7 @@ pub(crate) fn client_capabilities() -> Value {
         "general": {"positionEncodings": ["utf-16"]},
         "textDocument": {
             "synchronization": {"dynamicRegistration": false, "didSave": true, "willSave": false, "willSaveWaitUntil": false},
-            "publishDiagnostics": {"relatedInformation": false, "versionSupport": true},
+            "publishDiagnostics": {"relatedInformation": false, "versionSupport": true, "tagSupport": {"valueSet": [1, 2]}},
             "hover": {"contentFormat": ["markdown", "plaintext"]},
             "completion": {
                 "completionItem": {
@@ -1055,6 +1085,17 @@ pub(crate) fn client_capabilities() -> Value {
                 "disabledSupport": true
             },
             "inlayHint": {},
+            "documentHighlight": {},
+            "colorProvider": {},
+            "semanticTokens": {
+                "requests": {"range": false, "full": true},
+                "tokenTypes": TOKEN_KINDS.iter().map(|k| k.0).collect::<Vec<_>>(),
+                "tokenModifiers": TOKEN_MODIFIERS.iter().map(|m| m.0).collect::<Vec<_>>(),
+                "formats": ["relative"],
+                "overlappingTokenSupport": false,
+                "multilineTokenSupport": false,
+                "augmentsSyntaxTokens": true
+            },
             "typeDefinition": {"linkSupport": true},
             "implementation": {"linkSupport": true},
             "references": {},
@@ -1072,6 +1113,7 @@ pub(crate) fn client_capabilities() -> Value {
         "window": {"workDoneProgress": true, "showMessage": {}},
         "workspace": {
             "symbol": {},
+            "semanticTokens": {"refreshSupport": true},
             "executeCommand": {},
             "workspaceFolders": true,
             "configuration": true,
@@ -1193,6 +1235,11 @@ fn handle_request(sh: &Arc<Shared>, method: &str, id: Value, params: Value) {
             sh.reply(id, Ok(Value::Null));
         }
         m if m.starts_with("workspace/") && m.ends_with("/refresh") => {
+            if m == "workspace/semanticTokens/refresh" {
+                sh.event(LspEvent::Refresh {
+                    server: sh.name.clone(),
+                });
+            }
             sh.reply(id, Ok(Value::Null))
         }
         "window/showMessageRequest" => {

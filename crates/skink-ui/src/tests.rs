@@ -1769,6 +1769,26 @@ mod intel_fake {
         fn diagnostics(&self, _: &Path) -> Vec<Diagnostic> {
             Vec::new()
         }
+        fn document_highlights(&self, _: &Path, pos: Position) -> Result<Vec<Highlight>> {
+            // Two chars there, and two written on the next line.
+            let at = |line, access| Highlight {
+                range: Range::new(Position::new(line, 0), Position::new(line, 2)),
+                access,
+            };
+            Ok(vec![
+                at(pos.line, Access::Read),
+                at(pos.line + 1, Access::Write),
+            ])
+        }
+        fn semantic_tokens(&self, _: &Path) -> Result<Vec<SemanticToken>> {
+            Ok(vec![SemanticToken {
+                line: 1,
+                start: 0,
+                end: 2,
+                kind: TokenKind::Macro,
+                modifiers: vec![TokenModifier::Deprecated],
+            }])
+        }
         fn folding_ranges(&self, _: &Path) -> Result<Vec<FoldingRange>> {
             // A region that indentation cannot see.
             Ok(vec![FoldingRange {
@@ -4333,6 +4353,7 @@ fn problems_get_a_curly_underline_under_their_text() {
         message: "bad word".into(),
         source: None,
         code: None,
+        tags: Vec::new(),
     };
     a.task_problems = crate::tasks::TaskProblems::Found {
         by_path: [(path, vec![problem])].into(),
@@ -4382,4 +4403,130 @@ fn editorconfig_sets_indent_and_tidies_on_save() {
     assert_eq!(a.doc.editor.tab_width, 4);
     assert_eq!(a.doc.editor.save_rules, skink_core::SaveRules::default());
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+fn draw(a: &mut App, w: u16, h: u16) -> ratatui::buffer::Buffer {
+    let mut t = Terminal::new(TestBackend::new(w, h)).unwrap();
+    t.draw(|f| a.render(f)).unwrap();
+    t.backend().buffer().clone()
+}
+
+/// The cell of the first `text` on screen.
+fn cell_of(b: &ratatui::buffer::Buffer, text: &str) -> ratatui::buffer::Cell {
+    for y in 0..b.area.height {
+        let row: Vec<&str> = (0..b.area.width).map(|x| b[(x, y)].symbol()).collect();
+        for x in 0..row.len() {
+            if row[x..].concat().starts_with(text) {
+                return b[(x as u16, y)].clone();
+            }
+        }
+    }
+    panic!("{text} is not on screen");
+}
+
+/// Wait for the cursor to count as resting, and for the answers.
+fn rest(a: &mut App) {
+    a.poll_background();
+    std::thread::sleep(std::time::Duration::from_millis(170));
+    a.on_timeout();
+    settle(a);
+}
+
+#[test]
+fn uses_of_the_symbol_and_server_colours_are_drawn() {
+    use ratatui::style::Modifier;
+    let (mut a, d) = intel_app("marks", "ab cd\nef gh\nij\n");
+    a.theme = crate::theme::Theme::tokyo_night(true);
+    rest(&mut a);
+    let t = a.theme;
+    let b = draw(&mut a, 60, 10);
+    let read = t.c(t.occurrence_bg(skink_lsp::Access::Read));
+    let write = t.c(t.occurrence_bg(skink_lsp::Access::Write));
+    assert_eq!(cell_of(&b, "ab").bg, read);
+    let ef = cell_of(&b, "ef");
+    assert_eq!(ef.bg, write);
+    assert!(ef.modifier.contains(Modifier::UNDERLINED));
+    // The token: a macro's colour, struck through.
+    assert_eq!(Some(ef.fg), t.hl_style(skink_syntax::Hl::Macro).fg);
+    assert!(ef.modifier.contains(Modifier::CROSSED_OUT | Modifier::BOLD));
+    assert!(!cell_of(&b, "gh").modifier.contains(Modifier::CROSSED_OUT));
+    // Typing above: the token's style stays on its word at once.
+    a.doc.editor.insert_text("new\n");
+    let b = draw(&mut a, 60, 10);
+    assert!(cell_of(&b, "ef").modifier.contains(Modifier::CROSSED_OUT));
+    // Off means off.
+    let mut s = a.settings.clone();
+    s.occurrences = false;
+    s.semantic_tokens = false;
+    a.apply_settings(s);
+    rest(&mut a);
+    let b = draw(&mut a, 60, 10);
+    assert!(!cell_of(&b, "ef").modifier.contains(Modifier::CROSSED_OUT));
+    assert_eq!(a.occurrences, crate::marks::Occurrences::Off);
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
+#[test]
+fn without_a_server_the_same_word_is_marked() {
+    let d = disk_dir("wordmarks");
+    let f = d.join("a.rs");
+    std::fs::write(&f, "let qq = 1;\nlet zz = qq; // qq\nlet only = 2;\n").unwrap();
+    let mut a = app("");
+    a.theme = crate::theme::Theme::tokyo_night(true);
+    a.open_path(&f);
+    let mark = a.theme.c(a.theme.occurrence_bg(skink_lsp::Access::Read));
+    // (line, column, marked text or nothing)
+    for (line, col, want) in [(1, 6, 2), (3, 6, 0), (1, 2, 0), (1, 4, 0)] {
+        a.doc.editor.goto(Some(line), Some(col));
+        screen(&mut a, 60, 10);
+        rest(&mut a);
+        let b = draw(&mut a, 60, 10);
+        let cells = b.content.iter().filter(|c| c.bg == mark).count();
+        assert_eq!(cells, want * 2, "{line}:{col}");
+    }
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
+#[test]
+fn unused_code_fades_and_deprecated_code_is_struck() {
+    use ratatui::style::Modifier;
+    use skink_lsp::{DiagnosticTag, Severity};
+    let d = disk_dir("difftags");
+    let f = d.join("a.txt");
+    std::fs::write(&f, "unused oldapi\n").unwrap();
+    let mut a = app("");
+    a.theme = crate::theme::Theme::tokyo_night(true);
+    a.open_path(&f);
+    let problem = |s, e, tag| skink_lsp::Diagnostic {
+        range: skink_lsp::Range {
+            start: skink_lsp::Position { line: 0, col: s },
+            end: skink_lsp::Position { line: 0, col: e },
+        },
+        severity: Severity::Hint,
+        message: "m".into(),
+        source: None,
+        code: None,
+        tags: vec![tag],
+    };
+    a.task_problems = crate::tasks::TaskProblems::Found {
+        by_path: [(
+            a.doc.canon.clone().unwrap(),
+            vec![
+                problem(0, 6, DiagnosticTag::Unnecessary),
+                problem(7, 13, DiagnosticTag::Deprecated),
+            ],
+        )]
+        .into(),
+        label: "t".into(),
+    };
+    let b = draw(&mut a, 60, 8);
+    let unused = cell_of(&b, "unused");
+    assert_eq!(unused.fg, a.theme.c(a.theme.comment));
+    assert!(!unused.modifier.contains(crate::screen::CURLY));
+    assert!(
+        cell_of(&b, "oldapi")
+            .modifier
+            .contains(Modifier::CROSSED_OUT)
+    );
+    std::fs::remove_dir_all(&d).unwrap();
 }

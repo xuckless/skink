@@ -470,6 +470,129 @@ pub(crate) fn inlay_hints(res: &mut Resolver, uri: &str, v: Value) -> Result<Vec
     Ok(out)
 }
 
+// ---- highlights, semantic tokens, colours --------------------------------------
+
+pub(crate) fn highlights(res: &mut Resolver, uri: &str, v: Value) -> Result<Vec<Highlight>> {
+    #[derive(Deserialize)]
+    struct W {
+        range: WRange,
+        kind: Option<u32>,
+    }
+    let items: Vec<W> = parse_opt(v, "document highlights")?.unwrap_or_default();
+    Ok(items
+        .into_iter()
+        .map(|h| Highlight {
+            range: res.range(uri, &h.range),
+            access: match h.kind {
+                Some(3) => Access::Write,
+                _ => Access::Read,
+            },
+        })
+        .collect())
+}
+
+/// The names a server's token numbers stand for.
+pub(crate) struct Legend {
+    kinds: Vec<TokenKind>,
+    modifiers: Vec<Option<TokenModifier>>,
+}
+
+impl Legend {
+    /// From `semanticTokensProvider.legend`.
+    pub fn of(capabilities: &Value) -> Self {
+        fn names<T: Copy>(capabilities: &Value, key: &str, table: &[(&str, T)]) -> Vec<Option<T>> {
+            let list = capabilities
+                .pointer(&format!("/semanticTokensProvider/legend/{key}"))
+                .and_then(Value::as_array);
+            list.into_iter()
+                .flatten()
+                .map(|n| table.iter().find(|t| n.as_str() == Some(t.0)).map(|t| t.1))
+                .collect()
+        }
+        Legend {
+            kinds: names(capabilities, "tokenTypes", TOKEN_KINDS)
+                .into_iter()
+                .map(|k| k.unwrap_or(TokenKind::Other))
+                .collect(),
+            modifiers: names(capabilities, "tokenModifiers", TOKEN_MODIFIERS),
+        }
+    }
+}
+
+/// `SemanticTokens.data`: five numbers per token, relative to the one before.
+pub(crate) fn semantic_tokens(
+    res: &mut Resolver,
+    uri: &str,
+    v: &Value,
+    legend: &Legend,
+) -> Vec<SemanticToken> {
+    let data: Vec<u32> = v
+        .get("data")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .map(|n| n.as_u64().and_then(|n| u32::try_from(n).ok()).unwrap_or(0))
+        .collect();
+    let (mut line, mut at) = (0u32, 0u32);
+    let mut out = Vec::new();
+    for t in data.as_chunks::<5>().0 {
+        let [down, right, len, kind, bits] = *t;
+        at = if down == 0 {
+            at.saturating_add(right)
+        } else {
+            right
+        };
+        line = line.saturating_add(down);
+        let kind = legend
+            .kinds
+            .get(kind as usize)
+            .copied()
+            .unwrap_or(TokenKind::Other);
+        let modifiers: Vec<TokenModifier> = legend
+            .modifiers
+            .iter()
+            .take(32)
+            .enumerate()
+            .filter_map(|(i, m)| m.filter(|_| bits & (1 << i) != 0))
+            .collect();
+        if kind == TokenKind::Other && modifiers.is_empty() {
+            continue;
+        }
+        let mut col = |character| res.pos(uri, &WPos { line, character }).col;
+        out.push(SemanticToken {
+            line: line as usize,
+            start: col(at),
+            end: col(at.saturating_add(len)),
+            kind,
+            modifiers,
+        });
+    }
+    out
+}
+
+pub(crate) fn colors(res: &mut Resolver, uri: &str, v: Value) -> Result<Vec<ColorAt>> {
+    #[derive(Deserialize)]
+    struct C {
+        red: f64,
+        green: f64,
+        blue: f64,
+    }
+    #[derive(Deserialize)]
+    struct W {
+        range: WRange,
+        color: C,
+    }
+    let items: Vec<W> = parse_opt(v, "document colors")?.unwrap_or_default();
+    let byte = |f: f64| (f.clamp(0.0, 1.0) * 255.0).round() as u8;
+    Ok(items
+        .into_iter()
+        .map(|c| ColorAt {
+            range: res.range(uri, &c.range),
+            rgb: (byte(c.color.red), byte(c.color.green), byte(c.color.blue)),
+        })
+        .collect())
+}
+
 // ---- signature help ------------------------------------------------------------
 
 /// Characters `[a, b)` counted in UTF-16 units.
@@ -636,6 +759,7 @@ pub(crate) fn publish_diagnostics(res: &mut Resolver, params: Value) -> Result<P
         code: Option<Value>,
         source: Option<String>,
         message: String,
+        tags: Option<Vec<u32>>,
     }
     #[derive(Deserialize)]
     struct W {
@@ -662,6 +786,16 @@ pub(crate) fn publish_diagnostics(res: &mut Resolver, params: Value) -> Result<P
                 Value::Number(n) => Some(n.to_string()),
                 _ => None,
             }),
+            tags: d
+                .tags
+                .unwrap_or_default()
+                .into_iter()
+                .filter_map(|t| match t {
+                    1 => Some(DiagnosticTag::Unnecessary),
+                    2 => Some(DiagnosticTag::Deprecated),
+                    _ => None,
+                })
+                .collect(),
         })
         .collect();
     Ok(Published {

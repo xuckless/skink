@@ -1335,3 +1335,77 @@ fn settings_add_servers_next_to_the_built_in_one() {
     assert_eq!(ts.servers[0].program, "vtsls");
     assert_eq!(ts.also[0][0].program, "eslint-lsp");
 }
+
+#[test]
+fn highlights_tokens_and_colors_are_read_in_chars() {
+    let path = file("marks.rs");
+    let caps = json!({"semanticTokensProvider": {"legend": {
+        "tokenTypes": ["keyword", "macro"],
+        "tokenModifiers": ["static", "deprecated"],
+    }, "full": true}});
+    let h = harness(caps, |c, m| {
+        let answer = match method(m) {
+            "textDocument/documentHighlight" => json!([
+                {"range": rng(0, 3, 0, 4), "kind": 3},
+                {"range": rng(0, 0, 0, 1)},
+            ]),
+            // A plain keyword (left to the grammar), then on the same line a
+            // deprecated macro after an emoji, then nonsense.
+            "textDocument/semanticTokens/full" => json!({"data": [
+                0, 0, 1, 0, 0, 0, 3, 1, 1, 2, 1, 0, 1, 99, 1, 7
+            ]}),
+            "textDocument/documentColor" => json!([
+                {"range": rng(0, 3, 0, 4),
+                 "color": {"red": 1.0, "green": 0.5, "blue": -3.0, "alpha": 1.0}}
+            ]),
+            _ => return Flow::Continue,
+        };
+        c.reply(&m["id"], answer);
+        Flow::Continue
+    });
+    h.client.did_open(&path, "rust", "a😀b\nc").unwrap();
+    let range = Range::new(p(0, 2), p(0, 3));
+    let found = h.client.document_highlights(&path, p(0, 2)).unwrap();
+    let found: Vec<_> = found.wait(T).unwrap();
+    assert_eq!((found[0].range, found[0].access), (range, Access::Write));
+    assert_eq!(found[1].access, Access::Read);
+    let tokens = h.client.semantic_tokens(&path).unwrap().wait(T).unwrap();
+    assert_eq!(
+        tokens,
+        [SemanticToken {
+            line: 0,
+            start: 2,
+            end: 3,
+            kind: TokenKind::Macro,
+            modifiers: vec![TokenModifier::Deprecated],
+        }]
+    );
+    let colors = h.client.document_colors(&path).unwrap().wait(T).unwrap();
+    assert_eq!((colors[0].range, colors[0].rgb), (range, (255, 128, 0)));
+}
+
+#[test]
+fn diagnostic_tags_and_token_refreshes_arrive() {
+    let path = file("tags.rs");
+    let uri = path_to_uri(&path);
+    let h = harness(json!({}), move |c, m| {
+        if method(m) == "textDocument/didOpen" {
+            let problem = json!({"range": rng(0, 0, 0, 1), "message": "m", "tags": [1, 2, 9]});
+            c.notify(
+                "textDocument/publishDiagnostics",
+                json!({"uri": uri, "diagnostics": [problem]}),
+            );
+            c.request(json!(5), "workspace/semanticTokens/refresh", Value::Null);
+        }
+        Flow::Continue
+    });
+    h.client.did_open(&path, "rust", "x").unwrap();
+    let LspEvent::Diagnostics { diagnostics, .. } = h.recv_event() else {
+        panic!("expected diagnostics")
+    };
+    assert_eq!(
+        diagnostics[0].tags,
+        [DiagnosticTag::Unnecessary, DiagnosticTag::Deprecated]
+    );
+    assert!(matches!(h.recv_event(), LspEvent::Refresh { .. }));
+}

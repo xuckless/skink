@@ -141,6 +141,21 @@ pub static KEYS: &[Key] = &[
         about: "follow .editorconfig files: indentation, line endings, spaces at line ends, final newline",
     },
     Key {
+        name: "occurrences",
+        kind: Kind::Bool,
+        about: "mark every use of the symbol at the cursor",
+    },
+    Key {
+        name: "semantictokens",
+        kind: Kind::Bool,
+        about: "colours from the language server: macros, traits, parameters, mutable and deprecated names",
+    },
+    Key {
+        name: "colorswatches",
+        kind: Kind::Bool,
+        about: "show colours written as #7aa2f7, rgb() or hsl() in style sheets, themes and config files",
+    },
+    Key {
         name: "hints",
         kind: Kind::Bool,
         about: "a row at the bottom with the most useful keys right now",
@@ -231,7 +246,8 @@ pub static KEYS: &[Key] = &[
 pub fn group_of(key: &str) -> &'static str {
     match key {
         "colorscheme" | "icons" | "indentguides" | "rulers" | "colorcolumn" | "stickyscroll"
-        | "inlayhints" | "menubar" | "hints" | "images" => "Appearance",
+        | "inlayhints" | "menubar" | "hints" | "images" | "occurrences" | "semantictokens"
+        | "colorswatches" => "Appearance",
         "tabsize" | "tabstospaces" | "autoclose" | "autocomplete" | "formatonsave" | "syntax"
         | "autosave" => "Editing",
         "keymap" | "macoptionisalt" => "Keys",

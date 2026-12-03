@@ -253,6 +253,7 @@ impl Inner {
                 message: d.message,
                 source: d.source,
                 code: d.code,
+                tags: Vec::new(),
             })
             .collect();
         let changed = {

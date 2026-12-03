@@ -6,6 +6,7 @@
 //! inserted snippet with tabstops is a [`SnippetSession`]. Replies for a
 //! document that is no longer live, or that were superseded, are dropped.
 
+use crate::marks::Held;
 use crate::{
     App, Overlay,
     doc::{DocId, Jump, Links},
@@ -91,6 +92,10 @@ pub enum Want {
     Folding {
         rev: u64,
     },
+    /// Uses of the symbol at the cursor.
+    Marks(crate::marks::At),
+    Tokens(crate::marks::Stamp),
+    Colors(crate::marks::Stamp),
     Rename,
     /// References for a safe delete of this item.
     SafeDelete(Box<crate::refactors::Deletion>),
@@ -185,7 +190,7 @@ impl Default for Intel {
     }
 }
 
-fn is_word(c: char) -> bool {
+pub(crate) fn is_word(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
 }
 
@@ -230,7 +235,7 @@ impl App {
     // ---- asking ------------------------------------------------------------
 
     /// Path of the live document when a language server has it open.
-    fn lsp_path(&self) -> Option<PathBuf> {
+    pub(crate) fn lsp_path(&self) -> Option<PathBuf> {
         if self.lsp.is_none() || !self.doc.lsp.is_open() {
             return None;
         }
@@ -248,6 +253,9 @@ impl App {
                     | Want::Inlay { .. }
                     | Want::Folding { .. }
                     | Want::Bulb(_)
+                    | Want::Marks(_)
+                    | Want::Tokens(_)
+                    | Want::Colors(_)
                     | Want::Resolve(_)
             ) {
                 self.doc.editor.message = Some(self.no_server_reason());
@@ -290,7 +298,7 @@ impl App {
         }
     }
 
-    fn cursor_pos(&self) -> Position {
+    pub(crate) fn cursor_pos(&self) -> Position {
         self.doc.editor.cursor.into()
     }
 
@@ -330,6 +338,9 @@ impl App {
                     // and no more asking for this document.
                     Want::Folding { .. } => self.doc.editor.fold_spans_unavailable(),
                     Want::Bulb(at) => self.intel.bulb = Bulb::Known { at, lit: false },
+                    Want::Marks(at) => self.no_highlights(at),
+                    Want::Tokens(s) => self.doc.tokens = Held::Unavailable(s),
+                    Want::Colors(s) => self.doc.colors = Held::Unavailable(s),
                     Want::Resolve(i) => self.resolved(i, None),
                     Want::Format(AfterFormat::Save) => self.save_now(),
                     _ => self.doc.editor.message = Some(format!("Language server: {e}")),
@@ -371,6 +382,9 @@ impl App {
                     lit: !acts.is_empty(),
                 };
             }
+            (Want::Marks(at), Answer::Highlights(found)) => self.on_highlights(at, &found),
+            (Want::Tokens(s), Answer::Tokens(found)) => self.on_tokens(s, found),
+            (Want::Colors(s), Answer::Colors(found)) => self.on_colors(s, &found),
             (Want::Execute, Answer::Done) => {}
             (Want::Outline, Answer::DocumentSymbols(syms)) => self.fill_outline(syms),
             (Want::WorkspaceSymbols, Answer::Symbols(syms)) => self.fill_symbols(syms),

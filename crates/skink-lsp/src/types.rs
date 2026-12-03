@@ -84,6 +84,98 @@ pub struct Diagnostic {
     pub message: String,
     pub source: Option<String>,
     pub code: Option<String>,
+    #[serde(default)]
+    pub tags: Vec<DiagnosticTag>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DiagnosticTag {
+    /// Unused code.
+    Unnecessary,
+    Deprecated,
+}
+
+/// One use of the symbol under the cursor (`textDocument/documentHighlight`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Highlight {
+    pub range: Range,
+    pub access: Access,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Access {
+    /// Read, or the server does not say.
+    Read,
+    Write,
+}
+
+/// What a name is, from the server (`textDocument/semanticTokens`). Kinds
+/// the grammar already tells apart are `Other`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TokenKind {
+    Namespace,
+    Type,
+    Interface,
+    TypeParameter,
+    Parameter,
+    Variable,
+    Property,
+    EnumMember,
+    Function,
+    Method,
+    Macro,
+    Decorator,
+    Other,
+}
+
+/// The semantic token types Skink asks for, by their protocol names.
+pub const TOKEN_KINDS: &[(&str, TokenKind)] = &[
+    ("namespace", TokenKind::Namespace),
+    ("type", TokenKind::Type),
+    ("class", TokenKind::Type),
+    ("enum", TokenKind::Type),
+    ("struct", TokenKind::Type),
+    ("interface", TokenKind::Interface),
+    ("typeParameter", TokenKind::TypeParameter),
+    ("parameter", TokenKind::Parameter),
+    ("variable", TokenKind::Variable),
+    ("property", TokenKind::Property),
+    ("enumMember", TokenKind::EnumMember),
+    ("function", TokenKind::Function),
+    ("method", TokenKind::Method),
+    ("macro", TokenKind::Macro),
+    ("decorator", TokenKind::Decorator),
+];
+
+/// The modifiers Skink draws.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TokenModifier {
+    Deprecated,
+    Mutable,
+    Readonly,
+}
+
+pub const TOKEN_MODIFIERS: &[(&str, TokenModifier)] = &[
+    ("deprecated", TokenModifier::Deprecated),
+    ("mutable", TokenModifier::Mutable),
+    ("readonly", TokenModifier::Readonly),
+];
+
+/// Chars `start..end` of a line.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SemanticToken {
+    pub line: usize,
+    pub start: usize,
+    pub end: usize,
+    pub kind: TokenKind,
+    pub modifiers: Vec<TokenModifier>,
+}
+
+/// A colour written in the text (`textDocument/documentColor`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ColorAt {
+    pub range: Range,
+    pub rgb: (u8, u8, u8),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -425,6 +517,8 @@ pub enum LspEvent {
         label: Option<String>,
         edit: WorkspaceEdit,
     },
+    /// `workspace/semanticTokens/refresh`: what was asked before is stale.
+    Refresh { server: Arc<str> },
     /// The server process / connection is gone. `expected` is true for a
     /// requested shutdown.
     Exited {

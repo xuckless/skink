@@ -19,7 +19,7 @@ use std::{collections::BTreeMap, path::PathBuf};
 
 use ratatui::style::Color;
 
-type Rgb = (u8, u8, u8);
+pub(crate) type Rgb = (u8, u8, u8);
 
 macro_rules! theme_fields {
     ($($field:ident = $key:literal),* $(,)?) => {
@@ -617,6 +617,54 @@ impl Theme {
             Hl::Caution => fg(self.red).add_modifier(Modifier::BOLD),
             _ => Style::new(),
         }
+    }
+}
+
+impl Theme {
+    /// How a name looks, from what the server says it is; empty where the
+    /// grammar's colour stays.
+    pub fn token_style(
+        &self,
+        kind: skink_lsp::TokenKind,
+        modifiers: &[skink_lsp::TokenModifier],
+    ) -> ratatui::style::Style {
+        use ratatui::style::{Modifier, Style};
+        use skink_lsp::{TokenKind as K, TokenModifier as M};
+        use skink_syntax::Hl;
+        let has = |m| modifiers.contains(&m);
+        let mut st = match kind {
+            K::Namespace => self.hl_style(Hl::Namespace),
+            K::Type => self.hl_style(Hl::Type),
+            K::Interface | K::TypeParameter => {
+                self.hl_style(Hl::Type).add_modifier(Modifier::ITALIC)
+            }
+            K::Parameter => self.hl_style(Hl::Parameter),
+            K::Property => self.hl_style(Hl::Property),
+            K::EnumMember => self.hl_style(Hl::Constant),
+            K::Function | K::Method => self.hl_style(Hl::Function),
+            K::Macro => self.hl_style(Hl::Macro).add_modifier(Modifier::BOLD),
+            K::Decorator => self.hl_style(Hl::Attribute),
+            K::Variable | K::Other => Style::new(),
+        };
+        if has(M::Mutable) {
+            st = st.add_modifier(Modifier::UNDERLINED);
+        }
+        if has(M::Deprecated) {
+            st = st.add_modifier(Modifier::CROSSED_OUT);
+        }
+        st
+    }
+
+    /// Behind the other uses of the symbol at the cursor.
+    pub fn occurrence_bg(&self, access: skink_lsp::Access) -> Rgb {
+        // Between the page and a selection: never mistaken for one.
+        let part = match access {
+            skink_lsp::Access::Read => 60,
+            skink_lsp::Access::Write => 85,
+        };
+        let mix = |a: u8, b: u8| ((u16::from(a) * (100 - part) + u16::from(b) * part) / 100) as u8;
+        let (a, b) = (self.bg, self.bg_sel);
+        (mix(a.0, b.0), mix(a.1, b.1), mix(a.2, b.2))
     }
 }
 

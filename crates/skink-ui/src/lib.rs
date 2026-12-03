@@ -43,6 +43,7 @@ pub mod lean;
 mod lsp;
 mod luapat;
 mod macros;
+mod marks;
 mod menu;
 mod nav;
 mod panes;
@@ -377,6 +378,7 @@ pub struct App {
     caps: screen::Caps,
     /// A cell in pixels.
     cell_px: (u16, u16),
+    occurrences: marks::Occurrences,
     pictures: screen::Pictures,
     start: start::Start,
     /// Which chords the terminal can send.
@@ -480,6 +482,7 @@ impl App {
             extras: screen::Extras::default(),
             caps: screen::Caps::of(doctor::Terminal::Other),
             cell_px: screen::CELL_PX,
+            occurrences: marks::Occurrences::Off,
             pictures: screen::Pictures::default(),
             start: start::Start::default(),
             keys_protocol: if cfg!(test) {
@@ -1683,6 +1686,7 @@ impl App {
         self.poll_packages();
         self.poll_project_env();
         self.update_bulb();
+        self.update_marks();
         self.resolve_selected_completion();
         self.poll_ai();
         self.poll_git();

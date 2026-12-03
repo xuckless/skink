@@ -19,7 +19,7 @@ use ratatui::{
     widgets::{Block, BorderType, Borders, Clear, Paragraph},
 };
 use skink_core::{Backend, Cursor};
-use skink_lsp::Severity;
+use skink_lsp::{DiagnosticTag, Severity};
 use std::{collections::HashMap, path::Path};
 use unicode_width::UnicodeWidthStr;
 
@@ -31,7 +31,7 @@ pub(crate) struct Diags {
     /// Worst severity per 0-based line.
     lines: HashMap<usize, Severity>,
     /// Underlined stretches per line (char columns), the worst last.
-    marks: HashMap<usize, Vec<(usize, usize, Severity)>>,
+    marks: HashMap<usize, Vec<DiagMark>>,
     errors: usize,
     warnings: usize,
     /// The most severe diagnostic on the cursor line.
@@ -272,10 +272,7 @@ impl App {
     }
 
     /// Where each line's diagnostics are, for the underlines.
-    fn diag_marks(
-        &self,
-        all: &[skink_lsp::Diagnostic],
-    ) -> HashMap<usize, Vec<(usize, usize, Severity)>> {
+    fn diag_marks(&self, all: &[skink_lsp::Diagnostic]) -> HashMap<usize, Vec<DiagMark>> {
         let buf = &self.doc.editor.buffer;
         let mut out: HashMap<usize, Vec<_>> = HashMap::new();
         for d in all {
@@ -284,7 +281,7 @@ impl App {
             let line = buf.char_to_line(a);
             let start = a - buf.line_to_char(line);
             let end = (b - buf.line_to_char(line)).min(buf.line_len(line));
-            let mark = (start, end.max(start + 1), d.severity);
+            let mark = (start, end.max(start + 1), d.severity, d.tags.clone());
             out.entry(line).or_default().push(mark);
         }
         for marks in out.values_mut() {
@@ -685,8 +682,13 @@ impl App {
         let widest = if wrapped { 0 } else { widest };
         self.refresh_inlays(first, last);
         self.refresh_folds();
+        self.follow_edits();
         let inlays: Vec<Vec<(usize, String)>> = (first..last).map(|l| self.inlays_on(l)).collect();
         let syntax = self.syntax_styles(first, last);
+        let occurrences = match focused {
+            true => self.occurrences_in(first, last),
+            false => Vec::new(),
+        };
         let bulb = self.bulb_line();
         let git_marks = self.git_gutter(&rows);
         let blame = if focused {
@@ -790,7 +792,14 @@ impl App {
                 num_style = num_style.add_modifier(Modifier::BOLD);
             }
             let hl = syntax.get(i - first).map_or(&[][..], Vec::as_slice);
-            let marked = diags.marks.get(&i).map(|m| underlined(hl, m, &t));
+            let tokens = self.token_styles(i);
+            let problems: Vec<StyleSpan> = diags.marks.get(&i).map_or_else(Vec::new, |m| {
+                m.iter()
+                    .map(|m| (m.0, m.1, problem_style(m.2, &m.3, &t)))
+                    .collect()
+            });
+            let marked = (!tokens.is_empty() || !problems.is_empty())
+                .then(|| layered(hl, &tokens, &problems));
             let ls = crate::text::LineStyle {
                 base: Style::new().fg(t.c(fg)).bg(t.c(row_bg)),
                 hl: marked.as_deref().unwrap_or(hl),
@@ -1014,6 +1023,19 @@ impl App {
                 for idx in a..b {
                     if let Some(pos) = cell(idx) {
                         frame.buffer_mut()[pos].set_bg(t.c(t.bg_search));
+                    }
+                }
+            }
+        }
+        if focused {
+            for (a, b, access) in occurrences {
+                for idx in a..b {
+                    if let Some(pos) = cell(idx) {
+                        let at = &mut frame.buffer_mut()[pos];
+                        at.set_bg(t.c(t.occurrence_bg(access)));
+                        if access == skink_lsp::Access::Write {
+                            at.modifier |= Modifier::UNDERLINED;
+                        }
                     }
                 }
             }
@@ -1954,30 +1976,48 @@ fn place_cursor(frame: &mut Frame, x: u16, y: u16) {
     }
 }
 
-/// `hl` (sorted, char columns) with the marked stretches underlined too.
-fn underlined(
-    hl: &[(usize, usize, Style)],
-    marks: &[(usize, usize, Severity)],
-    t: &crate::theme::Theme,
-) -> Vec<(usize, usize, Style)> {
-    let mut cuts: Vec<usize> = hl.iter().flat_map(|h| [h.0, h.1]).collect();
-    cuts.extend(marks.iter().flat_map(|m| [m.0, m.1]));
+/// Chars `.0..*.1` of a line have a problem.
+type DiagMark = (usize, usize, Severity, Vec<DiagnosticTag>);
+
+/// A problem in the text: a curly line under it, faded when the code is
+/// unused, struck through when it is deprecated.
+fn problem_style(sev: Severity, tags: &[DiagnosticTag], t: &crate::theme::Theme) -> Style {
+    let mut st = match (sev, tags) {
+        // A hint that only fades or strikes says enough.
+        (Severity::Hint, [_, ..]) => Style::new(),
+        _ => Style::new()
+            .add_modifier(crate::screen::CURLY)
+            .underline_color(t.c(severity_color(t, sev))),
+    };
+    for tag in tags {
+        st = match tag {
+            DiagnosticTag::Unnecessary => st.fg(t.c(t.comment)),
+            DiagnosticTag::Deprecated => st.add_modifier(Modifier::CROSSED_OUT),
+        };
+    }
+    st
+}
+
+/// Chars `.0..*.1` of a line look like `.2`.
+pub(crate) type StyleSpan = (usize, usize, Style);
+
+/// The grammar's spans, the server's over them (both in order, neither
+/// overlapping itself), and the problems over both.
+fn layered(hl: &[StyleSpan], tokens: &[StyleSpan], problems: &[StyleSpan]) -> Vec<StyleSpan> {
+    let all = || hl.iter().chain(tokens).chain(problems);
+    let mut cuts: Vec<usize> = all().flat_map(|h| [h.0, h.1]).collect();
     cuts.sort_unstable();
     cuts.dedup();
     cuts.windows(2)
         .filter_map(|w| {
             let (a, b) = (w[0], w[1]);
-            let holds = |s: usize, e: usize| s <= a && a < e;
-            let mark = marks.iter().rfind(|m| holds(m.0, m.1)).map(|m| {
-                Style::new()
-                    .add_modifier(crate::screen::CURLY)
-                    .underline_color(t.c(severity_color(t, m.2)))
-            });
-            let base = hl.iter().find(|h| holds(h.0, h.1)).map(|h| h.2);
-            let style = match (base, mark) {
-                (Some(b), Some(m)) => b.patch(m),
-                (one, other) => one.or(other)?,
+            let in_order = |list: &[StyleSpan]| {
+                let at = list.partition_point(|h| h.1 <= a);
+                list.get(at).copied().filter(|h| h.0 <= a)
             };
+            let here = [in_order(hl), in_order(tokens)].into_iter().flatten();
+            let here = here.chain(problems.iter().copied().filter(|h| h.0 <= a && a < h.1));
+            let style = here.map(|h| h.2).reduce(|x, y| x.patch(y))?;
             Some((a, b, style))
         })
         .collect()

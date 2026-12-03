@@ -120,6 +120,16 @@ pub trait LspProvider: Send + Sync {
     fn folding_ranges(&self, _path: &Path) -> Result<Vec<FoldingRange>> {
         Err(LspError::Unsupported("folding ranges"))
     }
+    /// Uses of the symbol at `pos` in this file.
+    fn document_highlights(&self, _path: &Path, _pos: Position) -> Result<Vec<Highlight>> {
+        Err(LspError::Unsupported("document highlights"))
+    }
+    fn semantic_tokens(&self, _path: &Path) -> Result<Vec<SemanticToken>> {
+        Err(LspError::Unsupported("semantic tokens"))
+    }
+    fn document_colors(&self, _path: &Path) -> Result<Vec<ColorAt>> {
+        Err(LspError::Unsupported("document colors"))
+    }
     /// Status of each server for `path`, primary first, with its command
     /// (`:lsp` lists them). One entry per configured server.
     fn server_statuses(&self, path: &Path) -> Vec<ServerStatus> {
@@ -277,6 +287,20 @@ impl LocalLsp {
         f: impl FnOnce(&LspClient) -> Result<Pending<T>>,
     ) -> Result<T> {
         let c = self.pick(path, capability)?;
+        f(&c)?.wait(c.timeout())
+    }
+
+    /// [`query`](Self::query), but never ask a server that does not offer it.
+    fn offered<T>(
+        &self,
+        path: &Path,
+        capability: &'static str,
+        f: impl FnOnce(&LspClient) -> Result<Pending<T>>,
+    ) -> Result<T> {
+        let c = self.pick(path, capability)?;
+        if !c.supports(capability) {
+            return Err(LspError::Unsupported(capability));
+        }
         f(&c)?.wait(c.timeout())
     }
 
@@ -479,11 +503,21 @@ impl LspProvider for LocalLsp {
     }
 
     fn folding_ranges(&self, path: &Path) -> Result<Vec<FoldingRange>> {
-        let c = self.pick(path, "foldingRangeProvider")?;
-        if !c.supports("foldingRangeProvider") {
-            return Err(LspError::Unsupported("folding ranges"));
-        }
-        c.folding_ranges(path)?.wait(c.timeout())
+        self.offered(path, "foldingRangeProvider", |c| c.folding_ranges(path))
+    }
+
+    fn document_highlights(&self, path: &Path, pos: Position) -> Result<Vec<Highlight>> {
+        self.offered(path, "documentHighlightProvider", |c| {
+            c.document_highlights(path, pos)
+        })
+    }
+
+    fn semantic_tokens(&self, path: &Path) -> Result<Vec<SemanticToken>> {
+        self.offered(path, "semanticTokensProvider", |c| c.semantic_tokens(path))
+    }
+
+    fn document_colors(&self, path: &Path) -> Result<Vec<ColorAt>> {
+        self.offered(path, "colorProvider", |c| c.document_colors(path))
     }
 
     fn server_statuses(&self, path: &Path) -> Vec<ServerStatus> {

@@ -7,9 +7,10 @@
 
 use skink_core::Backend;
 use skink_lsp::{
-    CodeAction, CompletionItem, Diagnostic, DocumentSymbol, FormattingOptions, GotoKind, Hover,
-    InlayHint, Location, LspError, LspEvent, LspProvider, Position, Range, Result, ServerCommand,
-    ServerStatus, SignatureHelp, SymbolInfo, TextEdit, WorkspaceEdit,
+    CodeAction, ColorAt, CompletionItem, Diagnostic, DocumentSymbol, FormattingOptions, GotoKind,
+    Highlight, Hover, InlayHint, Location, LspError, LspEvent, LspProvider, Position, Range,
+    Result, SemanticToken, ServerCommand, ServerStatus, SignatureHelp, SymbolInfo, TextEdit,
+    WorkspaceEdit,
 };
 use std::{
     collections::HashMap,
@@ -236,6 +237,20 @@ impl LspProvider for FallbackLsp {
 
     fn inlay_hints(&self, path: &Path, range: Range) -> Result<Vec<InlayHint>> {
         self.call(path, |p| p.inlay_hints(path, range))
+    }
+
+    // Extras on screen: not worth moving a file off the host for.
+    fn document_highlights(&self, path: &Path, pos: Position) -> Result<Vec<Highlight>> {
+        self.provider(self.route(path))
+            .document_highlights(path, pos)
+    }
+
+    fn semantic_tokens(&self, path: &Path) -> Result<Vec<SemanticToken>> {
+        self.provider(self.route(path)).semantic_tokens(path)
+    }
+
+    fn document_colors(&self, path: &Path) -> Result<Vec<ColorAt>> {
+        self.provider(self.route(path)).document_colors(path)
     }
 
     fn restart(&self, path: &Path) {

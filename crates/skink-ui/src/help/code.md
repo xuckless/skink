@@ -61,3 +61,9 @@ A list runs them side by side, the first as the primary. `"default"` stands for 
 Every server gets the open files. Problems, completions and code actions come from all of them; hover, go to, rename, format and the rest go to the first that offers it (the primary first). A list of plain words (`["gopls", "-remote=auto"]`) is still one command with its arguments.
 
 `:lsp` shows the servers a file gets (primary and others), where they came from, their memory and progress; `:lsp restart`, `:lsp log`. A crashed server restarts once by itself; one with no open files for 10 minutes stops and starts again when needed.
+
+## Colours and marks
+
+Rest the cursor on a name and every other use of it on screen is marked; places that change it are a little stronger and underlined. Without a language server, the same word is marked instead. Off with `"occurrences": false`.
+
+With a language server, names are coloured by what they are: macros are bold, traits and type parameters are italic, mutable variables are underlined, deprecated names are struck through and unused code fades. Off with `"semantictokens": false`.

@@ -6,9 +6,9 @@
 
 use skink_core::Backend;
 use skink_lsp::{
-    CodeAction, CompletionItem, Diagnostic, DocumentSymbol, FormattingOptions, GotoKind, Hover,
-    InlayHint, Location, LspEvent, LspProvider, Position, Range, ServerCommand, Severity,
-    SignatureHelp, SymbolInfo, TextEdit, WorkspaceEdit,
+    CodeAction, ColorAt, CompletionItem, Diagnostic, DocumentSymbol, FormattingOptions, GotoKind,
+    Highlight, Hover, InlayHint, Location, LspEvent, LspProvider, Position, Range, SemanticToken,
+    ServerCommand, Severity, SignatureHelp, SymbolInfo, TextEdit, WorkspaceEdit,
 };
 use std::{
     path::{Path, PathBuf},
@@ -38,6 +38,10 @@ pub enum Ask {
     InlayHints(Range),
     /// Foldable line spans (`textDocument/foldingRange`).
     Folding,
+    /// Uses of the symbol there.
+    Highlights(Position),
+    Tokens,
+    Colors,
     /// Documentation for a completion item that left it out.
     Resolve(Box<CompletionItem>),
     Rename(Position, String),
@@ -62,6 +66,9 @@ pub enum Answer {
     Symbols(Vec<SymbolInfo>),
     Inlay(Vec<InlayHint>),
     Folds(Vec<skink_lsp::FoldingRange>),
+    Highlights(Vec<Highlight>),
+    Tokens(Vec<SemanticToken>),
+    Colors(Vec<ColorAt>),
     Resolved(Option<String>),
     Workspace(Option<WorkspaceEdit>),
 }
@@ -91,6 +98,8 @@ pub struct Activity {
     pub log: std::collections::VecDeque<String>,
     /// Servers that exited unexpectedly since the last look.
     pub crashed: Vec<String>,
+    /// How often a server said its semantic tokens are stale.
+    pub refreshes: u64,
 }
 
 const LOG_MAX: usize = 2000;
@@ -242,6 +251,7 @@ impl LspLink {
         for ev in l.poll_events() {
             match ev {
                 LspEvent::Diagnostics { .. } => {}
+                LspEvent::Refresh { .. } => a.refreshes += 1,
                 LspEvent::Message {
                     server,
                     level,
@@ -307,6 +317,9 @@ fn answer(lsp: &dyn LspProvider, path: &Path, ask: Ask) -> Result<Answer, skink_
         Ask::WorkspaceSymbols(q) => Answer::Symbols(lsp.workspace_symbols(path, &q)?),
         Ask::InlayHints(r) => Answer::Inlay(lsp.inlay_hints(path, r)?),
         Ask::Folding => Answer::Folds(lsp.folding_ranges(path)?),
+        Ask::Highlights(p) => Answer::Highlights(lsp.document_highlights(path, p)?),
+        Ask::Tokens => Answer::Tokens(lsp.semantic_tokens(path)?),
+        Ask::Colors => Answer::Colors(lsp.document_colors(path)?),
         Ask::Resolve(item) => Answer::Resolved(lsp.resolve_completion(path, &item)?),
         Ask::Rename(p, name) => Answer::Workspace(lsp.rename(path, p, &name)?),
         Ask::WillRename(to) => Answer::Workspace(lsp.will_rename_files(&[(path.into(), to)])?),

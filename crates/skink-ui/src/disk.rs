@@ -644,6 +644,7 @@ impl App {
             self.script_timeout(),
             self.remote_timeout(),
             self.autosave_timeout(),
+            self.marks_timeout(),
             self.file_preview_on_screen()
                 .then(|| CHECK_EVERY.saturating_sub(self.disk_clock.elapsed())),
         ]
@@ -676,6 +677,7 @@ impl App {
             self.sync_lsp();
         }
         self.write_backups();
+        self.update_marks();
     }
 
     // ---- privileged save -------------------------------------------------

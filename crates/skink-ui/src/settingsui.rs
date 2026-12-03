@@ -79,6 +79,7 @@ fn diag(line: usize, col: usize, message: String, error: bool) -> Diagnostic {
         message,
         source: Some("skink".into()),
         code: None,
+        tags: Vec::new(),
     }
 }
 

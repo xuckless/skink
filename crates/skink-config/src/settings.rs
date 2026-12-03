@@ -133,6 +133,12 @@ pub const DEFAULT_SETTINGS: &str = r#"{
     "menubar": false,
     // A row at the bottom with the most useful keys right now.
     "hints": true,
+    // Show the colours written in style sheets and config files.
+    "colorswatches": true,
+    // Mark every use of the symbol at the cursor.
+    "occurrences": true,
+    // Colours from the language server over the grammar's.
+    "semantictokens": true,
     // Follow .editorconfig files.
     "editorconfig": true,
     // Pictures in previews: "auto", "kitty", "iterm", "sixel", "blocks" or "off".
@@ -345,6 +351,9 @@ pub struct Settings {
     pub menubar: bool,
     /// A bottom row with the most useful keys for what has the focus.
     pub hints: bool,
+    pub color_swatches: bool,
+    pub occurrences: bool,
+    pub semantic_tokens: bool,
     pub editorconfig: bool,
     /// How pictures are drawn.
     pub images: String,
@@ -516,6 +525,9 @@ impl Default for Settings {
             sticky_scroll: true,
             menubar: false,
             hints: true,
+            color_swatches: true,
+            occurrences: true,
+            semantic_tokens: true,
             editorconfig: true,
             images: "auto".into(),
             soft_wrap: false,
@@ -752,6 +764,9 @@ impl Settings {
                         .into(),
                 ),
                 ("hints", Value::Bool(b)) => s.hints = *b,
+                ("colorswatches", Value::Bool(b)) => s.color_swatches = *b,
+                ("occurrences", Value::Bool(b)) => s.occurrences = *b,
+                ("semantictokens", Value::Bool(b)) => s.semantic_tokens = *b,
                 ("editorconfig", Value::Bool(b)) => s.editorconfig = *b,
                 ("softwrap", Value::Bool(b)) => s.soft_wrap = *b,
                 ("wordwrap", Value::Bool(b)) => s.word_wrap = *b,

@@ -321,6 +321,9 @@ pub struct Doc {
     pub hview: HView,
     pub git_branch: Option<String>,
     pub lsp: LspSync,
+    /// From the language server: what names are, and colours in the text.
+    pub tokens: crate::marks::Held<crate::marks::Token>,
+    pub colors: crate::marks::Held<(u8, u8, u8)>,
     pub syntax: Option<Syntax>,
     /// Conflict blocks and the revision they were computed at.
     conflicts: Option<(u64, Vec<Conflict>)>,
@@ -410,6 +413,8 @@ impl Doc {
             SizeClass::of(editor_len)
         };
         let mut doc = Doc {
+            tokens: crate::marks::Held::None,
+            colors: crate::marks::Held::None,
             id,
             editor,
             canon,
