@@ -1435,6 +1435,20 @@ impl App {
         if let Some(e) = self.apply_colorscheme() {
             self.doc.editor.message = Some(e);
         }
+        self.reapply_edit_settings();
+        for i in 0..self.tabs.len() {
+            let path = self
+                .doc_at(i)
+                .and_then(|d| d.editor.buffer.path().map(Path::to_path_buf));
+            let syntax = self.settings_for(path.as_deref()).syntax;
+            if let Some(d) = self.doc_at_mut(i) {
+                d.reset_syntax(syntax);
+            }
+        }
+    }
+
+    /// The settings or an `.editorconfig` changed: every open file again.
+    pub(crate) fn reapply_edit_settings(&mut self) {
         for i in 0..self.tabs.len() {
             let Some(path) = self
                 .doc_at(i)
@@ -1445,7 +1459,6 @@ impl App {
             let eff = self.settings_for(path.as_deref()).clone();
             if let Some(d) = self.doc_at_mut(i) {
                 doc::apply_edit_settings(&mut d.editor, &eff);
-                d.reset_syntax(eff.syntax);
             }
         }
     }

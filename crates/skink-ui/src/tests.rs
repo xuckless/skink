@@ -4349,3 +4349,37 @@ fn problems_get_a_curly_underline_under_their_text() {
     assert_eq!(marked, "bad");
     let _ = std::fs::remove_dir_all(&d);
 }
+
+#[test]
+fn editorconfig_sets_indent_and_tidies_on_save() {
+    let dir = disk_dir("editorconfig");
+    let ec = dir.join(".editorconfig");
+    let rules = "root = true\n[*]\nindent_style = space\nindent_size = 2\nend_of_line = crlf\n\
+                 trim_trailing_whitespace = true\ninsert_final_newline = true\n";
+    std::fs::write(&ec, rules).unwrap();
+    let file = dir.join("a.txt");
+    std::fs::write(&file, "\ta  \nb").unwrap();
+    let mut a = app("");
+    a.open_path(&file);
+    assert_eq!(a.doc.editor.indent, skink_core::Indent::Spaces);
+    assert_eq!(a.doc.editor.tab_width, 2);
+    assert!(!a.doc.editor.buffer.is_dirty(), "opening changes nothing");
+    a.doc.editor.insert_text("x");
+    assert!(a.save_live(false));
+    assert_eq!(std::fs::read(&file).unwrap(), b"x\ta\r\nb\r\n");
+    // Edited rules reach the files that are open.
+    a.open_path(&ec);
+    a.doc
+        .editor
+        .set_text(&rules.replace("indent_size = 2", "indent_size = 8"));
+    assert!(a.save_live(false));
+    a.open_path(&file);
+    assert_eq!(a.doc.editor.tab_width, 8);
+    // Off: the settings decide.
+    let mut off = a.settings.clone();
+    off.editorconfig = false;
+    a.apply_settings(off);
+    assert_eq!(a.doc.editor.tab_width, 4);
+    assert_eq!(a.doc.editor.save_rules, skink_core::SaveRules::default());
+    std::fs::remove_dir_all(&dir).unwrap();
+}

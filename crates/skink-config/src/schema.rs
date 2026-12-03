@@ -136,6 +136,11 @@ pub static KEYS: &[Key] = &[
         about: "pictures in previews: auto picks what the terminal can do; blocks works everywhere",
     },
     Key {
+        name: "editorconfig",
+        kind: Kind::Bool,
+        about: "follow .editorconfig files: indentation, line endings, spaces at line ends, final newline",
+    },
+    Key {
         name: "hints",
         kind: Kind::Bool,
         about: "a row at the bottom with the most useful keys right now",

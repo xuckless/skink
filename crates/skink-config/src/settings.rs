@@ -133,6 +133,8 @@ pub const DEFAULT_SETTINGS: &str = r#"{
     "menubar": false,
     // A row at the bottom with the most useful keys right now.
     "hints": true,
+    // Follow .editorconfig files.
+    "editorconfig": true,
     // Pictures in previews: "auto", "kitty", "iterm", "sixel", "blocks" or "off".
     "images": "auto",
     "updates": "notify",
@@ -343,6 +345,7 @@ pub struct Settings {
     pub menubar: bool,
     /// A bottom row with the most useful keys for what has the focus.
     pub hints: bool,
+    pub editorconfig: bool,
     /// How pictures are drawn.
     pub images: String,
     /// Wrap long lines at the view's width.
@@ -513,6 +516,7 @@ impl Default for Settings {
             sticky_scroll: true,
             menubar: false,
             hints: true,
+            editorconfig: true,
             images: "auto".into(),
             soft_wrap: false,
             word_wrap: true,
@@ -748,6 +752,7 @@ impl Settings {
                         .into(),
                 ),
                 ("hints", Value::Bool(b)) => s.hints = *b,
+                ("editorconfig", Value::Bool(b)) => s.editorconfig = *b,
                 ("softwrap", Value::Bool(b)) => s.soft_wrap = *b,
                 ("wordwrap", Value::Bool(b)) => s.word_wrap = *b,
                 ("gitgutter", Value::Bool(b)) => s.git_gutter = *b,

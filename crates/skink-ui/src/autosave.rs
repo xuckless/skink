@@ -106,6 +106,7 @@ impl App {
                 };
                 continue;
             }
+            d.editor.tidy(skink_core::Tidy::NotCursorLine);
             d.autosave = match d.editor.buffer.save() {
                 Ok(()) => {
                     saved.push(i);

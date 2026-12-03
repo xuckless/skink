@@ -60,6 +60,7 @@ pub struct Editor {
     pub tab_width: usize,
     /// What Tab and smart indent insert (detected per file).
     pub indent: crate::smart::Indent,
+    pub save_rules: crate::smart::SaveRules,
     /// Close brackets and quotes as they are typed ("autoclose" setting).
     pub auto_pairs: bool,
     /// Line-comment token for ToggleComment (set from the file type).
@@ -120,6 +121,7 @@ impl Editor {
             clipboard_changed: false,
             tab_width: 4,
             indent,
+            save_rules: crate::smart::SaveRules::default(),
             auto_pairs: true,
             comment: None,
             blocks: crate::smart::BlockStart::Brackets,
@@ -1259,6 +1261,7 @@ impl Editor {
             self.request = Some(Request::SaveAs);
             return;
         }
+        self.tidy(crate::smart::Tidy::All);
         if !overwrite && self.buffer.disk_change() == Some(crate::DiskChange::Modified) {
             self.request = Some(Request::ConfirmOverwrite);
             return;
@@ -1550,6 +1553,35 @@ mod tests {
         assert_eq!(e.buffer.text(), "");
         e.undo();
         assert_eq!(e.buffer.text(), "X world");
+    }
+
+    #[test]
+    fn saving_tidies_the_text_as_its_rules_say() {
+        use crate::smart::{SaveRules, Tidy};
+        let (all, live) = (Tidy::All, Tidy::NotCursorLine);
+        for (text, trim, final_newline, lines, want) in [
+            ("a  \n\tb\t \n", true, false, all, "a\n\tb\n"),
+            ("a  \nb  ", true, true, live, "a  \nb\n"),
+            ("a  \nb", false, true, all, "a  \nb\n"),
+            ("a\n   ", true, true, all, "a\n"),
+            ("", true, true, all, ""),
+            ("a  ", false, false, all, "a  "),
+        ] {
+            let mut e = Editor::new(Buffer::from_text(text));
+            e.save_rules = SaveRules {
+                eol: None,
+                trim,
+                final_newline,
+            };
+            e.tidy(lines);
+            assert_eq!(e.buffer.text(), want, "{text:?}");
+            e.undo();
+            assert_eq!(e.buffer.text(), text, "one undo step");
+        }
+        let mut e = Editor::new(Buffer::from_text("a\r\nb\r\n"));
+        e.save_rules.eol = Some(crate::LineEnding::Lf);
+        e.tidy(all);
+        assert_eq!(e.buffer.encoded(), b"a\nb\n");
     }
 
     #[test]

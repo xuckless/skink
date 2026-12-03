@@ -959,7 +959,7 @@ impl App {
 
     fn format_options(&self) -> FormattingOptions {
         FormattingOptions {
-            tab_size: self.doc_settings().tabsize as u32,
+            tab_size: self.doc.editor.tab_width as u32,
             insert_spaces: self.doc.editor.indent == skink_core::Indent::Spaces,
         }
     }

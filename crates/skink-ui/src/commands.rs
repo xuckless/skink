@@ -461,6 +461,8 @@ pub static COMMANDS: &[Cmd] = &[
                     return;
                 }
             };
+            // Asked for here: over .editorconfig.
+            app.editor_mut().save_rules.eol = None;
             app.editor_mut().buffer.set_line_ending(le);
         },
     },

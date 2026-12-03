@@ -680,14 +680,32 @@ impl Doc {
 
 /// Apply the editing settings to an editor: tab size, indent style (the
 /// file's own when it has one), auto-pairs, comment token for its file type.
+/// `.editorconfig` goes over all of them.
 pub fn apply_edit_settings(ed: &mut Editor, s: &skink_config::Settings) {
-    ed.tab_width = s.tabsize;
+    use skink_config::editorconfig::{Eol, IndentStyle, Rules, rules_for};
+    let rules = match ed.buffer.path() {
+        Some(p) if s.editorconfig => rules_for(&std::path::absolute(p).unwrap_or(p.into())),
+        _ => Rules::default(),
+    };
+    ed.tab_width = rules.width.unwrap_or(s.tabsize);
     let fallback = if s.tabs_to_spaces {
         skink_core::Indent::Spaces
     } else {
         skink_core::Indent::Tabs
     };
-    ed.indent = skink_core::Indent::detect(&ed.buffer).unwrap_or(fallback);
+    ed.indent = match rules.indent_style {
+        Some(IndentStyle::Tab) => skink_core::Indent::Tabs,
+        Some(IndentStyle::Space) => skink_core::Indent::Spaces,
+        None => skink_core::Indent::detect(&ed.buffer).unwrap_or(fallback),
+    };
+    ed.save_rules = skink_core::SaveRules {
+        eol: rules.eol.map(|e| match e {
+            Eol::Lf => skink_core::LineEnding::Lf,
+            Eol::CrLf => skink_core::LineEnding::CrLf,
+        }),
+        trim: rules.trim == Some(true),
+        final_newline: rules.final_newline == Some(true),
+    };
     ed.auto_pairs = s.autoclose;
     ed.comment = ed.buffer.path().and_then(comment_token);
     ed.blocks = ed.buffer.path().map_or(

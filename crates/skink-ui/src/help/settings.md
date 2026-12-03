@@ -71,6 +71,10 @@ A `[section]` is named by language (rust, typescript, tsx, javascript, python, g
 
 Opening or saving a settings file checks it: bad JSON, unknown keys (with "did you mean"), wrong types and out-of-range values show in the gutter and in Shift-F8, at the key. Inside a key's quotes, completion offers every setting with its description. JSON schemas for both files are written to the state folder and handed to vscode-json-language-server when installed.
 
+## .editorconfig
+
+Skink follows the project's `.editorconfig` over your settings: `indent_style`, `indent_size`, `tab_width`, `end_of_line` (lf, crlf), `trim_trailing_whitespace` and `insert_final_newline`. The last three apply when you save (Ctrl-Z takes them back); auto-save leaves the line you are on alone, and `:set eol=` wins for that file. Off with `"editorconfig": false`.
+
 ## bindings.json
 
 Micro's format, key name to action:

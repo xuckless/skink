@@ -37,6 +37,59 @@ impl BlockStart {
     }
 }
 
+/// What saving does to the text first (`.editorconfig`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SaveRules {
+    pub eol: Option<crate::LineEnding>,
+    /// Remove spaces and tabs at line ends.
+    pub trim: bool,
+    /// End the text with a line break.
+    pub final_newline: bool,
+}
+
+/// Which lines [`Editor::tidy`] may trim.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tidy {
+    All,
+    /// Not the cursor's: it is being typed.
+    NotCursorLine,
+}
+
+impl Editor {
+    /// Apply the save rules, as one undo step.
+    pub fn tidy(&mut self, lines: Tidy) {
+        let rules = self.save_rules;
+        if self.buffer.is_read_only() || self.buffer.disk_text().is_some() {
+            return;
+        }
+        if let Some(le) = rules.eol {
+            self.buffer.set_line_ending(le);
+        }
+        let mark = self.undo_mark();
+        if rules.trim {
+            let mut edits = Vec::new();
+            for l in 0..self.buffer.len_lines() {
+                if lines == Tidy::NotCursorLine && l == self.cursor.line {
+                    continue;
+                }
+                let text = self.buffer.line_text(l);
+                let kept = text.trim_end_matches([' ', '\t']).chars().count();
+                let len = text.chars().count();
+                if kept < len {
+                    let at = self.buffer.line_to_char(l);
+                    edits.push((at + kept, at + len, String::new()));
+                }
+            }
+            self.apply_edits(edits);
+        }
+        let len = self.buffer.len_chars();
+        if rules.final_newline && len > 0 && self.buffer.char_at(len - 1) != Some('\n') {
+            self.apply_edits(vec![(len, len, "\n".into())]);
+        }
+        self.group_since(mark);
+    }
+}
+
 impl Indent {
     /// Guess from the file's indented lines (first 1000); `None` when there
     /// are none, so the caller's default applies.

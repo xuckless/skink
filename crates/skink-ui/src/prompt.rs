@@ -194,6 +194,14 @@ impl App {
         }
         let saved = !self.doc.editor.buffer.is_dirty();
         if saved {
+            let name = self
+                .doc
+                .canon
+                .as_deref()
+                .and_then(std::path::Path::file_name);
+            if name.is_some_and(|n| n == ".editorconfig") {
+                self.reapply_edit_settings();
+            }
             self.script_event(crate::script::Event::Save);
         }
         saved
@@ -595,6 +603,8 @@ impl App {
                     return;
                 }
                 self.doc.editor.buffer.set_path(input.into());
+                let eff = self.settings_for(Some(std::path::Path::new(input))).clone();
+                crate::doc::apply_edit_settings(&mut self.doc.editor, &eff);
                 self.doc.editor.save();
                 // After the write: a new file only canonicalises once it
                 // exists, and opening it again must find this tab.
