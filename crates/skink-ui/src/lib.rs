@@ -72,12 +72,12 @@ mod termview;
 mod text;
 mod theme;
 mod themeui;
+mod title;
 mod trash;
 mod tree;
 mod undo_store;
 pub mod update;
 mod view;
-mod title;
 mod zoom;
 
 use clip::Clipboard;
@@ -1554,6 +1554,8 @@ impl App {
     /// finished jobs, language-server bookkeeping.
     fn poll_background(&mut self) {
         self.expire_toasts();
+        // Also here: a chatty terminal keeps the loop from ever timing out.
+        self.preview_tick();
         self.poll_update();
         self.poll_terminals();
         self.finish_sudo_saves();

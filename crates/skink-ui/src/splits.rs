@@ -173,6 +173,11 @@ impl App {
                     if let PaneView::Remembered(v) = pane.view {
                         self.doc.editor.set_view(v);
                     }
+                    // The same preview in the focused pane was just refreshed
+                    // for that pane's width.
+                    if pane.tab != prev_cur || self.active != prev_cur {
+                        self.refresh_preview(r.content.width, r.content.height);
+                    }
                     self.pass = Pass::Other;
                     let diags = self.diagnostics();
                     self.render_editor(frame, r.content, &diags);

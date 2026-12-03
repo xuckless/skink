@@ -1945,6 +1945,42 @@ fn markdown_preview_renders_live_and_toggles_back() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+#[test]
+fn previews_follow_the_file_on_disk_without_input() {
+    for (name, source_open, split) in [
+        ("source tab open", true, false),
+        ("source tab closed", false, false),
+        ("in an unfocused split", true, true),
+        ("in an unfocused split, source tab closed", false, true),
+    ] {
+        let dir = disk_dir("preview");
+        let md = dir.join("notes.md");
+        std::fs::write(&md, "# Old\n").unwrap();
+        let mut a = app("");
+        a.open_path(&md);
+        let source = a.active;
+        a.toggle_preview();
+        if !source_open {
+            a.close_tab(source);
+        }
+        if split {
+            a.split(crate::panes::Axis::Columns);
+            a.new_scratch_tab();
+        }
+        screen(&mut a, 100, 12);
+        touch_later(&md, "# Brand new\n");
+        assert!(
+            a.next_timeout().is_some(),
+            "{name}: the loop wakes by itself"
+        );
+        std::thread::sleep(a.next_timeout().unwrap());
+        a.on_timeout();
+        let s = screen(&mut a, 100, 12);
+        assert!(s.iter().any(|l| l.contains("Brand new")), "{name}: {s:#?}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
 #[cfg(feature = "svg-preview")]
 #[test]
 fn svg_preview_draws_half_blocks() {

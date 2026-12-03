@@ -176,7 +176,7 @@ pub struct DiskStamp {
 }
 
 impl DiskStamp {
-    fn of(path: &Path) -> Option<Self> {
+    pub fn of(path: &Path) -> Option<Self> {
         let m = fs::metadata(path).ok()?;
         Some(DiskStamp {
             modified: m.modified().ok()?,

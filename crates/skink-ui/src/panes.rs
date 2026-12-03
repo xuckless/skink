@@ -135,7 +135,6 @@ impl Panes {
         self.panes.iter_mut().find(|p| p.id == id)
     }
 
-    #[cfg(test)]
     pub fn panes(&self) -> &[Pane] {
         &self.panes
     }

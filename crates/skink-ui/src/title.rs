@@ -44,7 +44,11 @@ impl App {
             _ if self.active == self.cur_doc && self.live_is_pristine() => String::new(),
             _ => {
                 let d = self.doc_at(self.active).unwrap_or(&self.doc);
-                let dirty = if d.editor.buffer.is_dirty() { "● " } else { "" };
+                let dirty = if d.editor.buffer.is_dirty() {
+                    "● "
+                } else {
+                    ""
+                };
                 format!("{dirty}{}", d.title())
             }
         };

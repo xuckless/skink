@@ -18,7 +18,7 @@ use std::{
 /// language server: a tree-sitter tree costs ~35 bytes per source byte.
 pub const LARGE_CHARS: usize = 8 << 20;
 /// Disk checks triggered by typing are at most this frequent.
-const CHECK_EVERY: Duration = Duration::from_secs(2);
+const CHECK_EVERY: Duration = Duration::from_secs(1);
 /// Unsaved edits reach the backup file after this pause.
 pub const BACKUP_DELAY: Duration = Duration::from_secs(3);
 
@@ -267,6 +267,13 @@ impl App {
             self.doc.editor.message = Some(n);
         }
         self.prompt_disk_conflict();
+    }
+
+    /// Keep the sources of previews on screen up to date without input.
+    pub(crate) fn preview_tick(&mut self) {
+        if self.file_preview_on_screen() {
+            self.check_disk(false);
+        }
     }
 
     /// Ask about the live document's disk conflict when nothing else is open.
@@ -636,6 +643,8 @@ impl App {
             self.load_timeout(),
             self.script_timeout(),
             self.remote_timeout(),
+            self.file_preview_on_screen()
+                .then(|| CHECK_EVERY.saturating_sub(self.disk_clock.elapsed())),
         ]
         .into_iter()
         .flatten()
@@ -660,6 +669,7 @@ impl App {
         self.poll_loads();
         self.script_tick();
         self.remote_tick();
+        self.preview_tick();
         if self.lsp_pending() {
             self.sync_lsp();
         }

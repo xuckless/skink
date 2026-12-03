@@ -16,7 +16,9 @@ pub mod smart;
 pub mod snippet;
 pub mod wrap;
 
-pub use buffer::{Access, Buffer, ByteEdit, DiskChange, Encoding, LineEnding, ReadOnly, TextPoint};
+pub use buffer::{
+    Access, Buffer, ByteEdit, DiskChange, DiskStamp, Encoding, LineEnding, ReadOnly, TextPoint,
+};
 pub use command::{Command, CommandRegistry};
 pub use editor::{Conflict, Cursor, Editor, Request, Resolution, ViewState};
 pub use fold::{Fold, Folds};

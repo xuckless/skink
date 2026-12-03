@@ -38,8 +38,19 @@ pub enum PreviewKind {
 pub enum RenderState {
     /// Needs rendering (new, source edited, or resized).
     Stale,
-    /// Rendered from source revision `rev` at `width` columns.
-    Fresh { rev: u64, width: u16 },
+    /// Rendered from `rev` of the source at `width` columns.
+    Fresh { rev: SourceRev, width: u16 },
+}
+
+/// Which version of its source a preview shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SourceRev {
+    /// A help page: changes only when the tab moves to another page.
+    Help,
+    /// The source is open in a tab: that buffer's revision.
+    Buffer(u64),
+    /// The source is only on disk.
+    Disk(skink_core::DiskStamp),
 }
 
 /// Rendered Markdown: the text, colour spans per line, links and where each
@@ -1065,35 +1076,31 @@ impl App {
         let DocKind::Preview(p) = &self.doc.kind else {
             return;
         };
-        let (text, rev, src) = match &p.source {
-            // Help pages only change when the tab moves to another page
-            // (which marks it stale).
-            Source::Help(nav) => {
-                if p.state == (RenderState::Fresh { rev: 0, width }) {
-                    return;
-                }
-                (self.help_source(nav), 0, PathBuf::new())
-            }
+        let (rev, doc) = match &p.source {
+            Source::Help(_) => (SourceRev::Help, None),
             // The source text: the open tab (live edits), else the file on disk.
-            Source::File(src) => {
-                let src = src.clone();
-                let (text, rev) = match self.find_doc(|d| d.canon.as_ref() == Some(&src)) {
-                    Some(i) => {
-                        let d = self.doc_at(i).expect("found");
-                        (d.editor.buffer.text(), d.editor.buffer.revision())
-                    }
-                    None => match &p.state {
-                        RenderState::Fresh { rev, width: w } if *w == width => {
-                            (String::new(), *rev)
-                        }
-                        _ => (std::fs::read_to_string(&src).unwrap_or_default(), 0),
-                    },
-                };
-                if p.state == (RenderState::Fresh { rev, width }) {
-                    return;
-                }
-                (text, rev, src)
-            }
+            Source::File(src) => match self
+                .find_doc(|d| d.canon.as_ref() == Some(src))
+                .and_then(|i| self.doc_at(i))
+            {
+                Some(d) => (SourceRev::Buffer(d.editor.buffer.revision()), Some(d)),
+                // Gone (a tool replacing the file): keep the last rendering.
+                None => match skink_core::DiskStamp::of(src) {
+                    Some(stamp) => (SourceRev::Disk(stamp), None),
+                    None => return,
+                },
+            },
+        };
+        if p.state == (RenderState::Fresh { rev, width }) {
+            return;
+        }
+        let data = match (&p.source, doc) {
+            (Source::Help(nav), _) => self.help_source(nav).into_bytes(),
+            (Source::File(_), Some(d)) => d.editor.buffer.text().into_bytes(),
+            (Source::File(src), None) => match std::fs::read(src) {
+                Ok(b) => b,
+                Err(_) => return,
+            },
         };
         let title = self.doc.editor.buffer.title().unwrap_or_default();
         let DocKind::Preview(p) = &mut self.doc.kind else {
@@ -1101,7 +1108,7 @@ impl App {
         };
         match &mut p.kind {
             PreviewKind::Markdown(r) => {
-                *r = render_markdown(&text, width.saturating_sub(4));
+                *r = render_markdown(&String::from_utf8_lossy(&data), width.saturating_sub(4));
                 let (line, scroll) = (self.doc.editor.cursor.line, self.doc.editor.scroll);
                 let rendered = r.text.clone();
                 let target = match self.preview_sync {
@@ -1123,7 +1130,6 @@ impl App {
                 }
             }
             PreviewKind::Svg(img) => {
-                let data = std::fs::read(&src).unwrap_or_else(|_| text.into_bytes());
                 img.view = rasterize_svg(&data, width, height, img.zoom);
             }
         }
@@ -1131,6 +1137,16 @@ impl App {
             p.state = RenderState::Fresh { rev, width };
         }
         self.preview_sync = PreviewSync::Done;
+    }
+
+    /// Whether a pane on screen previews a file (it follows the disk, so the
+    /// loop must look at it even without input).
+    pub(crate) fn file_preview_on_screen(&self) -> bool {
+        self.panes.panes().iter().any(|pane| {
+            self.doc_at(pane.tab).is_some_and(
+                |d| matches!(&d.kind, DocKind::Preview(p) if matches!(p.source, Source::File(_))),
+            )
+        })
     }
 
     /// Rendered Markdown of the active tab, if it is a Markdown preview.
