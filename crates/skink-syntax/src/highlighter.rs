@@ -710,6 +710,47 @@ impl Highlighter {
         out.reverse();
         out
     }
+
+    /// Definitions in the same block as level `depth` of
+    /// [`scopes`](Self::scopes) at `pos`, with their (0-based) lines.
+    pub fn scope_siblings(&mut self, text: &str, pos: usize, depth: usize) -> Vec<(String, usize)> {
+        if !self.ensure_tree(text) {
+            return Vec::new();
+        }
+        let Some(root) = self.tree.as_ref().map(Tree::root_node) else {
+            return Vec::new();
+        };
+        let mut around = Vec::new();
+        let mut node = root.descendant_for_byte_range(pos, pos);
+        while let Some(n) = node {
+            if scope_label(n, text).is_some() {
+                around.push(n);
+            }
+            node = n.parent();
+        }
+        let Some(parent) = around.iter().rev().nth(depth).and_then(Node::parent) else {
+            return Vec::new();
+        };
+        // `export class X`, decorated definitions: one wrapper down.
+        let wraps = |n: Node<'_>| n.kind().contains("export") || n.kind().contains("decorated");
+        let block = match parent.parent() {
+            Some(p) if wraps(parent) => p,
+            _ => parent,
+        };
+        let label = |n: Node<'_>| {
+            scope_label(n, text).or_else(|| {
+                let mut cur = n.walk();
+                n.named_children(&mut cur)
+                    .find_map(|c| scope_label(c, text))
+                    .filter(|_| wraps(n))
+            })
+        };
+        let mut cur = block.walk();
+        block
+            .named_children(&mut cur)
+            .filter_map(|n| Some((label(n)?, n.start_position().row)))
+            .collect()
+    }
 }
 
 /// `fn name` for definition-like nodes, by node kind across grammars.
@@ -884,6 +925,22 @@ mod enclosing_tests {
 #[cfg(all(test, feature = "rust"))]
 mod scope_tests {
     use super::*;
+
+    #[test]
+    fn siblings_of_a_breadcrumb_level() {
+        let src = "struct A;\nimpl A {\n    fn one() {}\n    fn two() { x }\n}\nfn free() {}\n";
+        let mut h = Highlighter::new(Lang::Rust);
+        let at = src.find("{ x").unwrap();
+        for (depth, want) in [
+            (0, vec![("struct A", 0), ("impl A", 1), ("fn free", 5)]),
+            (1, vec![("fn one", 2), ("fn two", 3)]),
+            (2, vec![]),
+        ] {
+            let got = h.scope_siblings(src, at, depth);
+            let got: Vec<(&str, usize)> = got.iter().map(|(l, n)| (l.as_str(), *n)).collect();
+            assert_eq!(got, want, "depth {depth}");
+        }
+    }
 
     #[test]
     fn breadcrumbs_for_nested_rust_items() {

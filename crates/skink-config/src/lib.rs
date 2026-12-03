@@ -206,6 +206,8 @@ pub const DEFAULT_BINDINGS: &[(&str, &str)] = &[
     ("Alt-,", "PreviousTab"),
     ("Alt-.", "NextTab"),
     ("Ctrl-t", "AddTab"),
+    // Needs the kitty keyboard protocol (else it arrives as Ctrl-T).
+    ("CtrlShift-t", "ReopenClosedTab"),
     ("Ctrl-o", "OpenFile"),
     // Tabs, terminals and the tree. F-keys and Ctrl-PageUp/Down bound to app
     // actions also work while a terminal tab has focus.

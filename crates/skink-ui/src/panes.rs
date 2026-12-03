@@ -313,6 +313,13 @@ impl Panes {
         }
     }
 
+    /// Tabs moved: tab `i` is now tab `place(i)`.
+    pub fn renumber_tabs(&mut self, place: impl Fn(usize) -> usize) {
+        for p in &mut self.panes {
+            p.tab = place(p.tab);
+        }
+    }
+
     /// Compute every pane's rectangle and the dividers for `area`.
     pub fn layout(&self, area: Rect) -> (Vec<PaneRect>, Vec<Divider>) {
         let mut rects = Vec::new();

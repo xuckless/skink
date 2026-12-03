@@ -6,6 +6,7 @@
 //! next input event needs (areas, tab hit boxes, horizontal scroll) and the
 //! lazily updated syntax tree.
 
+use crate::tabs::{Crumb, Pin};
 use crate::{
     App, Areas, Focus, Overlay, SidebarView, Tab, TabHit, icons, lsp, picker, prompt::PromptKind,
     termview,
@@ -155,7 +156,9 @@ impl App {
             top,
             tree,
             main,
+            status,
         };
+        self.crumb_hits.clear();
         self.refresh_preview(main.width, main.height);
 
         // Size and snapshot the active terminal first: its title feeds the
@@ -225,6 +228,7 @@ impl App {
         self.render_picker(frame, full);
         self.render_ai(frame, main, anchor);
         self.render_menu(frame);
+        self.render_context(frame);
     }
 
     /// Lines with a match of the open find bar (small files only).
@@ -299,11 +303,13 @@ impl App {
                 TabLabel {
                     icon,
                     title: d.title(),
-                    marker: d
-                        .editor
-                        .buffer
-                        .is_dirty()
-                        .then_some((self.icons.dirty(), t.yellow)),
+                    marker: match (d.editor.buffer.is_dirty(), d.pin) {
+                        (true, _) => Some((self.icons.dirty(), t.yellow)),
+                        (false, Pin::Pinned) if i != self.active => {
+                            Some((self.icons.pin(), t.blue))
+                        }
+                        (false, _) => None,
+                    },
                     is_term: false,
                 }
             }
@@ -347,7 +353,12 @@ impl App {
                 st = st.add_modifier(Modifier::BOLD);
             }
             // [ icon title ........ marker close ]
-            let close = if active && n > 1 { close_glyph } else { "" };
+            let pin = format!(" {}", self.icons.pin());
+            let close = match self.doc_at(i).map(|d| d.pin) {
+                Some(Pin::Pinned) if active => pin.as_str(),
+                _ if active && n > 1 => close_glyph,
+                _ => "",
+            };
             let marker = label.marker.map(|(m, c)| (format!(" {m}"), c));
             let tail_w = marker.as_ref().map_or(0, |(m, _)| m.width()) + close.width();
             let head = if label.icon.is_empty() {
@@ -381,7 +392,7 @@ impl App {
                 }
             }
             if !close.is_empty() {
-                spans.push(Span::styled(close, st));
+                spans.push(Span::styled(close.to_owned(), st));
             }
             if sep {
                 spans.push(Span::styled(
@@ -1685,8 +1696,20 @@ impl App {
         self.render_status_line(frame, area, left, right);
     }
 
-    fn render_doc_status(&self, frame: &mut Frame, area: Rect, diags: &Diags, crumbs: &[String]) {
-        let t = &self.theme;
+    fn render_doc_status(
+        &mut self,
+        frame: &mut Frame,
+        area: Rect,
+        diags: &Diags,
+        crumbs: &[String],
+    ) {
+        let theme = self.theme;
+        let t = &theme;
+        let mut hits: Vec<(u16, u16, Crumb)> = Vec::new();
+        let end = |left: &[Span]| {
+            let w: usize = left.iter().map(|s| s.content.width()).sum();
+            (area.x + w as u16).min(area.right())
+        };
         let b = &self.doc.editor.buffer;
         let mut left = self.mode_pill(if b.is_read_only() {
             ("VIEW", t.orange)
@@ -1739,7 +1762,12 @@ impl App {
         } else {
             name
         };
-        left.push(Span::styled(format!("  {name}"), self.st(t.fg_dim)));
+        left.push(Span::raw("  "));
+        let x0 = end(&left);
+        left.push(Span::styled(name, self.st(t.fg_dim)));
+        if self.doc.canon.is_some() {
+            hits.push((x0, end(&left), Crumb::File));
+        }
         // Said in words too (screen readers read the status line; the tab's
         // dot is a glyph only).
         if b.is_dirty() {
@@ -1751,11 +1779,11 @@ impl App {
                 self.st(t.orange),
             ));
         }
-        if !crumbs.is_empty() {
-            left.push(Span::styled(
-                format!(" \u{203a} {}", crumbs.join(" \u{203a} ")),
-                self.st(t.comment),
-            ));
+        for (i, c) in crumbs.iter().enumerate() {
+            left.push(Span::styled(" \u{203a} ", self.st(t.comment)));
+            let x0 = end(&left);
+            left.push(Span::styled(c.clone(), self.st(t.comment)));
+            hits.push((x0, end(&left), Crumb::Scope(i)));
         }
         let note = match (&self.doc.editor.message, &diags.here) {
             (Some(m), _) => Some((m.clone(), t.yellow)),
@@ -1844,6 +1872,7 @@ impl App {
         ));
         right.push(Span::raw(" "));
         self.render_status_line(frame, area, left, right);
+        self.crumb_hits = hits;
     }
 }
 

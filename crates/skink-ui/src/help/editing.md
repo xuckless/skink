@@ -19,6 +19,8 @@ Keys follow Micro; [every key](keys) has a list.
 | Ctrl-U | start / stop recording a macro (● REC in the status line) |
 | Ctrl-J | replay the macro |
 
+Right-click the text for a menu: cut, copy, paste, go to definition, rename, code actions, AI prompt.
+
 ## Typing helps
 
 - Brackets and quotes close themselves; typing the closer steps over it, and Backspace between an empty pair deletes both. With a selection they wrap it. Quotes don't pair inside words. Off with `"autoclose": false`.

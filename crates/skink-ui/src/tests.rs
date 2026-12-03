@@ -3995,3 +3995,113 @@ fn auto_save_writes_files_but_asks_nothing() {
     assert_eq!(a.autosave_timeout(), None, "and not retried in a loop");
     std::fs::remove_dir_all(&d).unwrap();
 }
+
+/// Files a.txt, b.txt, ... each open in a tab.
+fn app_with_files(dir: &Path, n: usize) -> App {
+    let mut a = app("");
+    for name in ["a.txt", "b.txt", "c.txt", "d.txt"].iter().take(n) {
+        let p = dir.join(name);
+        std::fs::write(&p, "text\n").unwrap();
+        a.open_path(&p);
+    }
+    a
+}
+
+fn tab_names(a: &App) -> Vec<String> {
+    (0..a.tabs.len())
+        .map(|i| a.doc_at(i).map_or_else(|| "term".into(), Doc::title))
+        .collect()
+}
+
+#[test]
+fn several_tabs_close_at_once_and_come_back() {
+    let d = disk_dir("tabs");
+    let mut a = app_with_files(&d, 4);
+    a.switch_to(1);
+    a.run_chain("CloseRight");
+    assert_eq!(tab_names(&a), ["a.txt", "b.txt"]);
+    a.run_chain("ReopenClosedTab");
+    assert_eq!(
+        tab_names(&a),
+        ["a.txt", "b.txt", "c.txt"],
+        "the last one closed"
+    );
+    type_str(&mut a, "x");
+    a.switch_to(0);
+    a.run_chain("CloseOthers");
+    assert_eq!(tab_names(&a), ["a.txt", "c.txt"], "unsaved tabs stay");
+
+    // Pinned tabs move left and survive.
+    a.switch_to(1);
+    a.run_chain("PinTab");
+    assert_eq!(tab_names(&a), ["c.txt", "a.txt"]);
+    assert_eq!(a.doc.title(), "c.txt", "the same tab is still selected");
+    a.run_chain("ReopenClosedTab");
+    assert_eq!(
+        tab_names(&a)[0],
+        "c.txt",
+        "reopened tabs stay right of pinned ones"
+    );
+    a.run_chain("CloseOthers");
+    assert_eq!(tab_names(&a), ["c.txt"]);
+    a.run_chain("PinTab");
+    assert_eq!(a.doc.pin, crate::tabs::Pin::Unpinned);
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
+#[test]
+fn right_click_opens_a_menu_for_what_was_clicked() {
+    let d = disk_dir("context");
+    let mut a = app_with_files(&d, 3);
+    a.set_tree_root(d.clone(), true);
+    a.set_sidebar_view(SidebarView::Shown);
+    screen(&mut a, 90, 24);
+    let press = |a: &mut App, button, column, row| {
+        a.handle_mouse(MouseEvent {
+            kind: MouseEventKind::Down(button),
+            column,
+            row,
+            modifiers: KeyModifiers::NONE,
+        });
+    };
+    let main = a.areas.main;
+    let tab_x = a.tab_hits[0].x0 + 2;
+    for (name, col, row, entry) in [
+        ("text", main.x + 6, main.y, "Go to definition"),
+        ("tree", 3, a.areas.tree.y + 3, "Rename\u{2026}"),
+        ("tab", tab_x, 0, "Close others"),
+    ] {
+        press(&mut a, MouseButton::Right, col, row);
+        let s = screen(&mut a, 90, 24);
+        assert!(s.iter().any(|l| l.contains(entry)), "{name}: {s:#?}");
+        // A press elsewhere closes it.
+        press(&mut a, MouseButton::Left, 89, 23);
+        assert!(matches!(a.overlay, Overlay::None), "{name}");
+    }
+    assert_eq!(a.doc.title(), "a.txt", "the clicked tab was selected");
+    // Clicking an entry runs it.
+    press(&mut a, MouseButton::Right, tab_x, 0);
+    let s = screen(&mut a, 90, 24);
+    let row = s.iter().position(|l| l.contains("Close others")).unwrap();
+    press(&mut a, MouseButton::Left, tab_x + 3, row as u16);
+    assert_eq!(tab_names(&a), ["a.txt"]);
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
+#[test]
+fn clicking_the_path_lists_the_files_beside_it() {
+    let d = disk_dir("crumbs");
+    let mut a = app_with_files(&d, 2);
+    screen(&mut a, 90, 10);
+    let (x0, ..) = a.crumb_hits[0];
+    a.handle_mouse(MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: x0,
+        row: a.areas.status.y,
+        modifiers: KeyModifiers::NONE,
+    });
+    press(&mut a, KeyCode::Char('a'), KeyModifiers::NONE);
+    press(&mut a, KeyCode::Enter, KeyModifiers::NONE);
+    assert_eq!(a.doc.title(), "a.txt");
+    std::fs::remove_dir_all(&d).unwrap();
+}

@@ -1291,6 +1291,66 @@ pub static APP_ACTIONS: &[AppAction] = &[
         run: |app| app.switch_to(app.tabs.len() - 1),
     },
     AppAction {
+        name: "PinTab",
+        about: "Pin the tab at the left of the bar, or unpin it",
+        run: App::toggle_pin,
+    },
+    AppAction {
+        name: "CloseOthers",
+        about: "Close the other tabs (pinned, unsaved and running ones stay)",
+        run: App::close_other_tabs,
+    },
+    AppAction {
+        name: "CloseRight",
+        about: "Close the tabs to the right (pinned, unsaved and running ones stay)",
+        run: App::close_tabs_right,
+    },
+    AppAction {
+        name: "ReopenClosedTab",
+        about: "Open the file tab closed last again",
+        run: App::reopen_closed_tab,
+    },
+    AppAction {
+        name: "SiblingFiles",
+        about: "Files in this file's folder (also: click the path in the status line)",
+        run: App::sibling_files,
+    },
+    AppAction {
+        name: "SiblingSymbols",
+        about: "Definitions beside this one (also: click it in the status line)",
+        run: App::sibling_symbols,
+    },
+    AppAction {
+        name: "TreeNewFile",
+        about: "File tree: new file in the selected folder",
+        run: |app| app.prompt_new(crate::tree::NewEntry::File),
+    },
+    AppAction {
+        name: "TreeNewFolder",
+        about: "File tree: new folder in the selected folder",
+        run: |app| app.prompt_new(crate::tree::NewEntry::Folder),
+    },
+    AppAction {
+        name: "TreeRename",
+        about: "File tree: rename or move the selected entry",
+        run: App::prompt_rename,
+    },
+    AppAction {
+        name: "TreeTrash",
+        about: "File tree: move the selected entry to the trash",
+        run: App::prompt_trash,
+    },
+    AppAction {
+        name: "TreeCopyPath",
+        about: "File tree: copy the selected entry's absolute path",
+        run: |app| app.copy_tree_path(false),
+    },
+    AppAction {
+        name: "TreeCopyRelativePath",
+        about: "File tree: copy the selected entry's path inside the project",
+        run: |app| app.copy_tree_path(true),
+    },
+    AppAction {
         name: "AddTab",
         about: "New empty document tab",
         run: App::new_scratch_tab,

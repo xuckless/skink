@@ -22,8 +22,11 @@ Everything opens as a tab: files, help, command output, git views, settings and 
 | Alt-1 … Alt-9 | tab 1 to 9 |
 | Ctrl-PageUp / Ctrl-PageDown | previous / next tab (also Alt-, and Alt-.) |
 | Ctrl-Q | close the tab; the last file tab quits |
+| Ctrl-Shift-T | reopen the file closed last (`:reopenclosedtab`; the key needs the kitty keyboard protocol) |
 
-Click a tab to select it, its × or a middle-click to close it.
+Click a tab to select it, its × or a middle-click to close it. Right-click a tab to close the others or those to its right, pin it, or split. Closing several tabs leaves pinned ones, unsaved files and running programs open. Pinned tabs sit on the left and close only with Ctrl-Q.
+
+In the status line, click the file's path for the files beside it, or a definition (`impl Foo › fn bar`) for the definitions beside that one.
 
 ## Sessions
 

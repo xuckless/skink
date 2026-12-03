@@ -3,6 +3,7 @@
 //! focused area (file tree, terminal tab or document).
 
 use crate::{App, Focus, Overlay, SidebarView, TabHit, commands, input, picker};
+use crate::{context::Spot, tabs::Pin};
 use ratatui::{
     crossterm::event::{
         Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent,
@@ -116,7 +117,7 @@ impl App {
         match self.overlay {
             Overlay::Settings(_) => return self.settings_screen_paste(s),
             Overlay::Keys(_) => return self.key_editor_paste(s),
-            Overlay::Menu(_) => return,
+            Overlay::Menu(_) | Overlay::Context(_) => return,
             _ => {}
         }
         if self.ai_paste(s) {
@@ -157,6 +158,7 @@ impl App {
             Overlay::Settings(_) => return self.settings_screen_key(ev),
             Overlay::Keys(_) => return self.key_editor_key(ev),
             Overlay::Menu(_) => return self.menu_key_event(ev),
+            Overlay::Context(_) => return self.context_key(ev),
             _ => {}
         }
         let Some(spec) = input::key_spec(ev) else {
@@ -500,6 +502,13 @@ impl App {
                     t.activate()
                 })
             }
+            MouseEventKind::Down(MouseButton::Right) => {
+                let idx = t.scroll + (m.row.max(top) - top) as usize;
+                if m.row >= top && idx < t.nodes.len() {
+                    t.select(idx);
+                }
+                return self.open_context(Spot::Tree, Position::new(m.column, m.row));
+            }
             _ => None,
         };
         if let Some(Some(p)) = clicked {
@@ -621,6 +630,7 @@ impl App {
             Overlay::Picker(_) => return, // modal
             Overlay::Settings(_) => return self.settings_screen_mouse(m),
             Overlay::Keys(_) => return self.key_editor_mouse(m),
+            Overlay::Context(_) => return self.context_mouse(m),
             _ => {}
         }
         if self.menu_mouse(m) {
@@ -638,6 +648,12 @@ impl App {
         }
         if self.areas.tree.contains(pos) {
             return self.tree_mouse(m);
+        }
+        if self.areas.status.contains(pos) {
+            if matches!(m.kind, MouseEventKind::Down(MouseButton::Left)) {
+                self.crumb_click(m.column);
+            }
+            return;
         }
         if self.pane_mouse(m) {
             return;
@@ -701,10 +717,26 @@ impl App {
         };
         match m.kind {
             MouseEventKind::Down(MouseButton::Left) if close_x == Some(m.column) => {
-                self.request_close(tab)
+                match self.doc_at(tab).map(|d| d.pin) {
+                    // Its close button is the pin.
+                    Some(Pin::Pinned) => self.toggle_pin(),
+                    _ => self.request_close(tab),
+                }
             }
             MouseEventKind::Down(MouseButton::Left) => self.switch_to(tab),
-            MouseEventKind::Down(MouseButton::Middle) => self.request_close(tab),
+            MouseEventKind::Down(MouseButton::Right) => {
+                self.switch_to(tab);
+                let spot = match self.is_doc(tab) {
+                    true => Spot::Tab,
+                    false => Spot::TermTab,
+                };
+                self.open_context(spot, Position::new(m.column, m.row + 1));
+            }
+            MouseEventKind::Down(MouseButton::Middle)
+                if self.doc_at(tab).is_none_or(|d| d.pin == Pin::Unpinned) =>
+            {
+                self.request_close(tab)
+            }
             _ => {}
         }
     }
@@ -755,6 +787,24 @@ impl App {
             MouseEventKind::ScrollRight => self.doc.scroll_horizontally(cols),
             MouseEventKind::ScrollUp => ed.scroll_by(-(WHEEL_LINES as isize)),
             MouseEventKind::ScrollDown => ed.scroll_by(WHEEL_LINES as isize),
+            MouseEventKind::Down(MouseButton::Right) => {
+                let gutter = self.gutter_width();
+                let vrow = self.vrow_at_row(row as usize, self.areas.main.height as usize);
+                if let Some(r) = vrow {
+                    let col = self.col_at(&r, (col as usize).saturating_sub(gutter));
+                    let ed = &mut self.doc.editor;
+                    let at = ed.idx(Cursor { line: r.line, col });
+                    // A click inside the selection keeps it.
+                    if !ed.selection().is_some_and(|(s, e)| (s..=e).contains(&at)) {
+                        ed.click(r.line, col, false);
+                    }
+                }
+                let spot = match self.doc.editor.buffer.is_read_only() {
+                    true => Spot::View,
+                    false => Spot::Text,
+                };
+                self.open_context(spot, Position::new(m.column, m.row + 1));
+            }
             MouseEventKind::Down(MouseButton::Left) | MouseEventKind::Drag(MouseButton::Left) => {
                 let gutter = self.gutter_width();
                 let height = self.areas.main.height as usize;

@@ -335,6 +335,7 @@ pub struct Doc {
     pub git: crate::gitui::DocGit,
     /// Opened for another tool (`$EDITOR`): lean, and someone waits.
     pub role: DocRole,
+    pub pin: crate::tabs::Pin,
     /// Soft wrap for this tab: as the settings say, or toggled.
     pub wrap: WrapPref,
     /// Loaded, or still being read by a worker (big files).
@@ -426,6 +427,7 @@ impl Doc {
             kind: DocKind::Text,
             git: crate::gitui::DocGit::default(),
             role: DocRole::Normal,
+            pin: crate::tabs::Pin::Unpinned,
             wrap: WrapPref::Settings,
             load: crate::bigfile::Load::Ready,
         };
@@ -492,6 +494,22 @@ impl Doc {
         match &mut self.syntax {
             Some(syn) => match syn.shown.at(rev, line) {
                 Some(text) => syn.hl.scopes(text, at),
+                None => Vec::new(),
+            },
+            None => Vec::new(),
+        }
+    }
+
+    /// Definitions beside level `depth` of [`scopes`](Self::scopes), with
+    /// their lines.
+    pub fn scope_siblings(&mut self, depth: usize) -> Vec<(String, usize)> {
+        let ed = &self.editor;
+        let rev = ed.buffer.revision();
+        let at = ed.buffer.char_to_byte(ed.cursor_idx());
+        let line = ed.cursor.line;
+        match &mut self.syntax {
+            Some(syn) => match syn.shown.at(rev, line) {
+                Some(text) => syn.hl.scope_siblings(text, at, depth),
                 None => Vec::new(),
             },
             None => Vec::new(),

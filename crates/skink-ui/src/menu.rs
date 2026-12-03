@@ -22,11 +22,11 @@ pub struct Entry {
     pub run: &'static str,
 }
 
-const fn e(label: &'static str, run: &'static str) -> Entry {
+pub const fn e(label: &'static str, run: &'static str) -> Entry {
     Entry { label, run }
 }
 
-const SEP: Entry = e("", "");
+pub const SEP: Entry = e("", "");
 
 pub static MENUS: &[(&str, &[Entry])] = &[
     (
@@ -46,6 +46,7 @@ pub static MENUS: &[(&str, &[Entry])] = &[
             e("Key bindings", ":keys"),
             e("Theme…", ":theme"),
             SEP,
+            e("Reopen closed tab", "ReopenClosedTab"),
             e("Close tab", "Quit"),
             e("Quit Skink", ":qa"),
         ],
@@ -206,44 +207,170 @@ pub static MENUS: &[(&str, &[Entry])] = &[
     ),
 ];
 
-/// An open menu: which one, and the highlighted entry (never a separator).
-pub struct Menu {
-    pub menu: usize,
+/// An open list of entries with one highlighted (never a separator): a menu
+/// of the bar, or a right-click menu.
+pub struct Dropdown {
+    pub entries: &'static [Entry],
     pub item: usize,
-    /// The dropdown's entry rows from the last frame (y, entry), for the mouse.
+    /// The entry rows from the last frame (y, entry), for the mouse.
     hits: Vec<(u16, usize)>,
-    dropdown: Rect,
+    rect: Rect,
 }
 
-impl Menu {
-    pub fn new(menu: usize) -> Self {
+/// What a key did to a [`Dropdown`].
+pub enum DropKey {
+    Run(&'static str),
+    Close,
+    Used,
+    Other,
+}
+
+impl Dropdown {
+    pub fn new(entries: &'static [Entry]) -> Self {
         Self {
-            menu: menu.min(MENUS.len() - 1),
+            entries,
             item: 0,
             hits: Vec::new(),
-            dropdown: Rect::default(),
+            rect: Rect::default(),
         }
     }
 
-    fn entries(&self) -> &'static [Entry] {
-        MENUS[self.menu].1
-    }
-
     fn move_item(&mut self, by: isize) {
-        let n = self.entries().len() as isize;
+        let n = self.entries.len() as isize;
         let mut i = self.item as isize;
         for _ in 0..n {
             i = (i + by).rem_euclid(n);
-            if !self.entries()[i as usize].label.is_empty() {
+            if !self.entries[i as usize].label.is_empty() {
                 break;
             }
         }
         self.item = i as usize;
     }
 
+    pub fn key(&mut self, ev: KeyEvent) -> DropKey {
+        match ev.code {
+            KeyCode::Esc | KeyCode::F(10) => return DropKey::Close,
+            KeyCode::Up => self.move_item(-1),
+            KeyCode::Down => self.move_item(1),
+            KeyCode::Home => self.item = 0,
+            KeyCode::End => self.item = self.entries.len() - 1,
+            KeyCode::Enter | KeyCode::Char(' ') => {
+                return DropKey::Run(self.entries[self.item].run);
+            }
+            // A letter jumps to the next entry starting with it.
+            KeyCode::Char(c) if !ev.modifiers.contains(KeyModifiers::CONTROL) => {
+                let c = c.to_ascii_lowercase();
+                let n = self.entries.len();
+                let hit = (1..=n).map(|d| (self.item + d) % n).find(|&i| {
+                    self.entries[i]
+                        .label
+                        .chars()
+                        .next()
+                        .is_some_and(|f| f.to_ascii_lowercase() == c)
+                });
+                if let Some(i) = hit {
+                    self.item = i;
+                }
+            }
+            _ => return DropKey::Other,
+        }
+        DropKey::Used
+    }
+
+    /// The entry drawn at `pos`.
+    pub fn entry_at(&self, pos: Position) -> Option<usize> {
+        self.hits
+            .iter()
+            .find(|(y, _)| *y == pos.y)
+            .filter(|_| self.rect.contains(pos))
+            .map(|(_, i)| *i)
+    }
+
+    /// Draw the list near `(x, y)`, moved to fit into `full`.
+    pub fn render(
+        &mut self,
+        frame: &mut Frame,
+        t: &crate::theme::Theme,
+        (x, y): (u16, u16),
+        keys: &[String],
+    ) {
+        let full = frame.area();
+        let entries = self.entries;
+        let lw = entries.iter().map(|e| e.label.width()).max().unwrap_or(4);
+        let kw = keys.iter().map(|k| k.width()).max().unwrap_or(0);
+        let width = ((lw + kw + 6) as u16).min(full.width);
+        let height = (entries.len() as u16 + 2).min(full.height);
+        let rect = Rect {
+            x: x.min(full.right().saturating_sub(width)),
+            y: y.min(full.bottom().saturating_sub(height)),
+            width,
+            height,
+        };
+        self.rect = rect;
+        frame.render_widget(Clear, rect);
+        let block = Block::new()
+            .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
+            .border_style(Style::new().fg(t.c(t.blue)))
+            .style(Style::new().bg(t.c(t.bg_popup)).fg(t.c(t.fg)));
+        let inner = block.inner(rect);
+        frame.render_widget(block, rect);
+        self.hits.clear();
+        for (i, (entry, key)) in entries
+            .iter()
+            .zip(keys)
+            .enumerate()
+            .take(inner.height as usize)
+        {
+            let y = inner.y + i as u16;
+            let row = Rect {
+                y,
+                height: 1,
+                ..inner
+            };
+            if entry.label.is_empty() {
+                frame.render_widget(
+                    Paragraph::new("─".repeat(inner.width as usize))
+                        .style(Style::new().fg(t.c(t.guide))),
+                    row,
+                );
+                continue;
+            }
+            self.hits.push((y, i));
+            let selected = i == self.item;
+            let bg = t.c(if selected { t.bg_sel } else { t.bg_popup });
+            let pad = (inner.width as usize).saturating_sub(entry.label.width() + key.width() + 2);
+            frame.render_widget(
+                Paragraph::new(Line::from(vec![
+                    Span::styled(
+                        format!(" {}{}", entry.label, " ".repeat(pad)),
+                        Style::new().fg(t.c(if selected { t.fg } else { t.fg_dim })),
+                    ),
+                    Span::styled(format!("{key} "), Style::new().fg(t.c(t.comment))),
+                ]))
+                .style(Style::new().bg(bg)),
+                row,
+            );
+        }
+    }
+}
+
+/// An open menu of the bar.
+pub struct Menu {
+    pub menu: usize,
+    pub list: Dropdown,
+}
+
+impl Menu {
+    pub fn new(menu: usize) -> Self {
+        Self {
+            menu: menu.min(MENUS.len() - 1),
+            list: Dropdown::new(MENUS[menu.min(MENUS.len() - 1)].1),
+        }
+    }
+
     fn switch(&mut self, by: isize) {
-        self.menu = (self.menu as isize + by).rem_euclid(MENUS.len() as isize) as usize;
-        self.item = 0;
+        *self = Menu::new((self.menu as isize + by).rem_euclid(MENUS.len() as isize) as usize);
     }
 }
 
@@ -264,7 +391,7 @@ pub fn titles(x: u16) -> Vec<(u16, u16, usize)> {
 
 impl App {
     /// The shortest key that runs `run` (an action chain), readable.
-    fn menu_key(&self, run: &str) -> String {
+    pub(crate) fn menu_key(&self, run: &str) -> String {
         if run.starts_with(':') || run.is_empty() {
             return String::new();
         }
@@ -292,53 +419,27 @@ impl App {
         }
     }
 
-    fn run_menu_entry(&mut self, menu: usize, item: usize) {
+    /// Close the menu and run an entry's action.
+    pub(crate) fn run_menu_entry(&mut self, run: &'static str) {
         self.set_overlay(Overlay::None);
-        let Some(entry) = MENUS.get(menu).and_then(|(_, e)| e.get(item)) else {
-            return;
-        };
-        match entry.run.strip_prefix(':') {
+        match run.strip_prefix(':') {
             Some(cmd) => self.run_command(cmd),
-            None if entry.run.is_empty() => {}
-            None => self.run_chain(entry.run),
+            None if run.is_empty() => {}
+            None => self.run_chain(run),
         }
     }
 
     pub(crate) fn menu_key_event(&mut self, ev: KeyEvent) {
         let Some(m) = self.menu() else { return };
         match ev.code {
-            KeyCode::Esc | KeyCode::F(10) => self.set_overlay(Overlay::None),
-            KeyCode::Left => m.switch(-1),
-            KeyCode::Right | KeyCode::Tab => m.switch(1),
-            KeyCode::BackTab => m.switch(-1),
-            KeyCode::Up => m.move_item(-1),
-            KeyCode::Down => m.move_item(1),
-            KeyCode::Home => {
-                m.item = 0;
-            }
-            KeyCode::End => {
-                m.item = m.entries().len() - 1;
-            }
-            KeyCode::Enter | KeyCode::Char(' ') => {
-                let (menu, item) = (m.menu, m.item);
-                self.run_menu_entry(menu, item);
-            }
-            // A letter jumps to the next entry starting with it.
-            KeyCode::Char(c) if !ev.modifiers.contains(KeyModifiers::CONTROL) => {
-                let c = c.to_ascii_lowercase();
-                let n = m.entries().len();
-                let hit = (1..=n).map(|d| (m.item + d) % n).find(|&i| {
-                    m.entries()[i]
-                        .label
-                        .chars()
-                        .next()
-                        .is_some_and(|f| f.to_ascii_lowercase() == c)
-                });
-                if let Some(i) = hit {
-                    m.item = i;
-                }
-            }
+            KeyCode::Left | KeyCode::BackTab => return m.switch(-1),
+            KeyCode::Right | KeyCode::Tab => return m.switch(1),
             _ => {}
+        }
+        match m.list.key(ev) {
+            DropKey::Run(run) => self.run_menu_entry(run),
+            DropKey::Close => self.set_overlay(Overlay::None),
+            DropKey::Used | DropKey::Other => {}
         }
     }
 
@@ -377,36 +478,26 @@ impl App {
         let Some(menu) = self.menu() else {
             return false;
         };
-        let item = menu
-            .hits
-            .iter()
-            .find(|(y, _)| *y == m.row)
-            .filter(|_| menu.dropdown.contains(pos))
-            .map(|(_, i)| *i);
+        let item = menu.list.entry_at(pos);
         match m.kind {
             MouseEventKind::Moved | MouseEventKind::Drag(_) => {
                 if let Some(i) = item {
-                    menu.item = i;
-                } else if on_bar && let Some(t) = title {
-                    menu.menu = t;
-                    menu.item = 0;
+                    menu.list.item = i;
+                } else if on_bar
+                    && let Some(t) = title
+                    && t != menu.menu
+                {
+                    *menu = Menu::new(t);
                 }
             }
-            MouseEventKind::Down(MouseButton::Left) | MouseEventKind::Up(MouseButton::Left) => {
-                match (item, on_bar.then_some(title).flatten()) {
-                    (Some(i), _) if down => {
-                        let menu_i = menu.menu;
-                        self.run_menu_entry(menu_i, i);
-                    }
-                    (_, Some(t)) if down && t == menu.menu => self.set_overlay(Overlay::None),
-                    (_, Some(t)) if down => {
-                        menu.menu = t;
-                        menu.item = 0;
-                    }
-                    (None, None) if down => self.set_overlay(Overlay::None),
-                    _ => {}
+            _ if down => match (item, on_bar.then_some(title).flatten()) {
+                (Some(i), _) => {
+                    let run = menu.list.entries[i].run;
+                    self.run_menu_entry(run);
                 }
-            }
+                (None, Some(t)) if t != menu.menu => *menu = Menu::new(t),
+                (None, _) => self.set_overlay(Overlay::None),
+            },
             _ => {}
         }
         true
@@ -450,67 +541,9 @@ impl App {
             .iter()
             .map(|e| self.menu_key(e.run))
             .collect();
-        let full = frame.area();
-        let Overlay::Menu(m) = &mut self.overlay else {
-            return;
-        };
-        let entries = MENUS[menu_i].1;
-        let lw = entries.iter().map(|e| e.label.width()).max().unwrap_or(4);
-        let kw = keys.iter().map(|k| k.width()).max().unwrap_or(0);
-        let width = (lw + kw + 6) as u16;
         let (x0, _, _) = titles(bar.x)[menu_i];
-        let height = (entries.len() as u16 + 2).min(full.bottom().saturating_sub(bar.bottom()));
-        let rect = Rect {
-            x: x0.min(full.right().saturating_sub(width)),
-            y: bar.bottom(),
-            width: width.min(full.width),
-            height,
-        };
-        m.dropdown = rect;
-        frame.render_widget(Clear, rect);
-        let block = Block::new()
-            .borders(Borders::ALL)
-            .border_type(BorderType::Rounded)
-            .border_style(Style::new().fg(t.c(t.blue)))
-            .style(Style::new().bg(t.c(t.bg_popup)).fg(t.c(t.fg)));
-        let inner = block.inner(rect);
-        frame.render_widget(block, rect);
-        m.hits.clear();
-        for (i, (entry, key)) in entries
-            .iter()
-            .zip(&keys)
-            .enumerate()
-            .take(inner.height as usize)
-        {
-            let y = inner.y + i as u16;
-            let row = Rect {
-                y,
-                height: 1,
-                ..inner
-            };
-            if entry.label.is_empty() {
-                frame.render_widget(
-                    Paragraph::new("─".repeat(inner.width as usize))
-                        .style(Style::new().fg(t.c(t.guide))),
-                    row,
-                );
-                continue;
-            }
-            m.hits.push((y, i));
-            let selected = i == m.item;
-            let bg = t.c(if selected { t.bg_sel } else { t.bg_popup });
-            let pad = (inner.width as usize).saturating_sub(entry.label.width() + key.width() + 2);
-            frame.render_widget(
-                Paragraph::new(Line::from(vec![
-                    Span::styled(
-                        format!(" {}{}", entry.label, " ".repeat(pad)),
-                        Style::new().fg(t.c(if selected { t.fg } else { t.fg_dim })),
-                    ),
-                    Span::styled(format!("{key} "), Style::new().fg(t.c(t.comment))),
-                ]))
-                .style(Style::new().bg(bg)),
-                row,
-            );
+        if let Overlay::Menu(m) = &mut self.overlay {
+            m.list.render(frame, &t, (x0, bar.bottom()), &keys);
         }
     }
 }
@@ -523,7 +556,7 @@ mod tests {
     #[test]
     fn every_menu_entry_runs_something_real() {
         let r = skink_core::CommandRegistry::builtin();
-        for (menu, entries) in MENUS {
+        for (menu, entries) in MENUS.iter().chain(crate::context::CONTEXT_MENUS) {
             assert!(
                 !entries.first().unwrap().label.is_empty(),
                 "{menu} starts with a separator"

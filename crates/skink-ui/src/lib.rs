@@ -18,6 +18,7 @@ pub mod bigfile;
 mod clip;
 mod commands;
 mod compare;
+mod context;
 mod debug;
 mod debugview;
 mod disk;
@@ -66,6 +67,7 @@ mod sidebar;
 mod softwrap;
 mod splits;
 pub mod ssh;
+mod tabs;
 mod tasks;
 mod termrestart;
 mod termtools;
@@ -131,6 +133,8 @@ enum Overlay {
     Keys(Box<keyed::KeyEditor>),
     /// An open menu of the menu bar (F10).
     Menu(Box<menu::Menu>),
+    /// A right-click menu.
+    Context(Box<context::ContextMenu>),
 }
 
 /// The file tree beside the main area (absent until a folder is opened).
@@ -229,6 +233,7 @@ struct Areas {
     top: Rect,
     tree: Rect,
     main: Rect,
+    status: Rect,
 }
 
 /// A clickable tab-bar entry from the last frame.
@@ -356,6 +361,10 @@ pub struct App {
     exit: Exit,
     title: title::WindowTitle,
     press: events::MousePress,
+    /// Recently closed files, newest last.
+    closed: Vec<tabs::Closed>,
+    /// Clickable parts of the status line from the last frame (x0, x1).
+    crumb_hits: Vec<(u16, u16, tabs::Crumb)>,
 }
 
 /// How the process ends: `:cq` exits 1 so git aborts the commit or rebase.
@@ -447,6 +456,8 @@ impl App {
             exit: Exit::Done,
             title: title::WindowTitle::default(),
             press: events::MousePress::None,
+            closed: Vec::new(),
+            crumb_hits: Vec::new(),
         }
     }
 
@@ -787,6 +798,7 @@ impl App {
             return self.close_remote_lean(idx, Exit::Done);
         }
         let was_active = self.active == idx;
+        self.note_closed(idx);
         if self.is_doc(idx) {
             if self.doc_count() == 1 {
                 return self.close_last_doc();

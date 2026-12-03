@@ -81,6 +81,8 @@ pub enum SavedTab {
         line: usize,
         col: usize,
         scroll: usize,
+        #[serde(default)]
+        pinned: bool,
     },
     /// An interactive shell; reopened in the folder it was in.
     Shell { cwd: PathBuf },
@@ -173,6 +175,7 @@ impl App {
                         line: e.cursor.line,
                         col: e.cursor.col,
                         scroll: e.scroll,
+                        pinned: d.pin == crate::tabs::Pin::Pinned,
                     })
                 }),
             };
@@ -266,6 +269,7 @@ impl App {
                     line,
                     col,
                     scroll,
+                    pinned,
                 } if path.is_file() => {
                     // May reuse the empty start-up tab, so check by path.
                     self.open_path(path);
@@ -274,6 +278,9 @@ impl App {
                         let e = &mut self.doc.editor;
                         e.goto(Some(line + 1), Some(col + 1));
                         e.scroll = (*scroll).min(e.cursor.line);
+                        if *pinned {
+                            self.doc.pin = crate::tabs::Pin::Pinned;
+                        }
                     }
                     ok
                 }

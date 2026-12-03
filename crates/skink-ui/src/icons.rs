@@ -87,6 +87,9 @@ impl IconSet {
     pub fn bulb(self) -> &'static str {
         self.pick("\u{f0eb}", "*", "*")
     }
+    pub fn pin(self) -> &'static str {
+        self.pick("\u{f08d}", "◉", "^")
+    }
     pub fn terminal(self) -> &'static str {
         self.pick("\u{f120}", "❯", "$")
     }

@@ -20,6 +20,8 @@ When the tree has the keys its title says "(focused)", its border and selection 
 | < / > | narrower / wider (or drag the border) |
 | q / Esc, h | back to the editor, hide |
 
+Right-click an entry for the same actions in a menu.
+
 Commands: `:new PATH` `:mkdir PATH` `:tree collapse|expand|hide|hidden` `:hidden`.
 
 Renaming asks running language servers first, and the imports they would change open in the refactor preview.
