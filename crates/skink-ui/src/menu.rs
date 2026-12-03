@@ -45,6 +45,7 @@ pub static MENUS: &[(&str, &[Entry])] = &[
             e("Settings", ":settings"),
             e("Key bindings", ":keys"),
             e("Theme…", ":theme"),
+            e("Packages", ":packages"),
             SEP,
             e("Reopen closed tab", "ReopenClosedTab"),
             e("Close tab", "Quit"),
@@ -286,12 +287,14 @@ impl Dropdown {
             .map(|(_, i)| *i)
     }
 
-    /// Draw the list near `(x, y)`, moved to fit into `full`.
+    /// Draw the list near `at`, moved to fit the window but never above row
+    /// `min_y` (the menu bar stays visible).
     pub fn render(
         &mut self,
         frame: &mut Frame,
         t: &crate::theme::Theme,
-        (x, y): (u16, u16),
+        at: Position,
+        min_y: u16,
         keys: &[String],
     ) {
         let full = frame.area();
@@ -299,10 +302,10 @@ impl Dropdown {
         let lw = entries.iter().map(|e| e.label.width()).max().unwrap_or(4);
         let kw = keys.iter().map(|k| k.width()).max().unwrap_or(0);
         let width = ((lw + kw + 6) as u16).min(full.width);
-        let height = (entries.len() as u16 + 2).min(full.height);
+        let height = (entries.len() as u16 + 2).min(full.bottom().saturating_sub(min_y));
         let rect = Rect {
-            x: x.min(full.right().saturating_sub(width)),
-            y: y.min(full.bottom().saturating_sub(height)),
+            x: at.x.min(full.right().saturating_sub(width)),
+            y: at.y.min(full.bottom().saturating_sub(height)),
             width,
             height,
         };
@@ -543,7 +546,9 @@ impl App {
             .collect();
         let (x0, _, _) = titles(bar.x)[menu_i];
         if let Overlay::Menu(m) = &mut self.overlay {
-            m.list.render(frame, &t, (x0, bar.bottom()), &keys);
+            let below = bar.bottom();
+            m.list
+                .render(frame, &t, Position::new(x0, below), below, &keys);
         }
     }
 }

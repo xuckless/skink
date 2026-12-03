@@ -91,7 +91,7 @@ fn an_installed_package_colours_files_at_once_and_disabling_it_stops() {
     let syn = a.doc.syntax.as_ref().expect("coloured after the install");
     assert_eq!(syn.hl.lang().name(), "skinktest");
 
-    cmd(&mut a, "packages");
+    cmd(&mut a, "packages list");
     assert!(a.doc.editor.buffer.text().contains("skinkui"));
     assert!(a.doc.editor.buffer.text().contains(" on "));
 
@@ -121,7 +121,7 @@ fn a_file_without_a_grammar_suggests_its_package_once() {
         .into_iter()
         .filter(|t| t.starts_with("No grammar"))
         .collect();
-    assert_eq!(hints, ["No grammar for .kt: :install kotlin"]);
+    assert_eq!(hints, ["No grammar for .kt"]);
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -200,5 +200,81 @@ fn a_package_script_asks_once_per_version() {
         &mut |_| {},
     );
     assert!(asked(&start(&root)).is_some());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+fn key(a: &mut App, code: KeyCode, mods: KeyModifiers) {
+    a.handle_key(KeyEvent::new(code, mods));
+}
+
+#[test]
+fn the_catalog_lists_installs_and_removes() {
+    let root = temp("catalog");
+    package(&root.join("pkg"));
+    let mut a = app(&root);
+    cmd(&mut a, &format!("install {}", root.join("pkg").display()));
+    settle(&mut a);
+    a.toasts.clear();
+    cmd(&mut a, "packages");
+    let mut t = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 20)).unwrap();
+    let mut screen = |a: &mut App| {
+        t.draw(|f| a.render(f)).unwrap();
+        t.backend().to_string()
+    };
+    let s = screen(&mut a);
+    for want in ["Installed", "skinkui", "0.1.0", "Available"] {
+        assert!(s.contains(want), "{want}: {s}");
+    }
+    // Searching finds a package by name; Esc clears, then closes.
+    for c in "kotl".chars() {
+        key(&mut a, KeyCode::Char(c), KeyModifiers::NONE);
+    }
+    let s = screen(&mut a);
+    assert!(s.contains("kotlin") && !s.contains("skinkui"), "{s}");
+    key(&mut a, KeyCode::Esc, KeyModifiers::NONE);
+    // The installed one is first: off, on, removed.
+    key(&mut a, KeyCode::Home, KeyModifiers::NONE);
+    for want in [packages::PkgState::Disabled, packages::PkgState::Installed] {
+        key(&mut a, KeyCode::Char('d'), KeyModifiers::CONTROL);
+        assert_eq!(a.pkgs.installed[0].state, want);
+    }
+    key(&mut a, KeyCode::Delete, KeyModifiers::NONE);
+    assert!(a.pkgs.installed.is_empty());
+    a.toasts.clear();
+    assert!(!screen(&mut a).contains("skinkui"));
+    key(&mut a, KeyCode::Esc, KeyModifiers::NONE);
+    assert!(matches!(a.overlay, Overlay::None));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_new_project_offers_its_packages_once_and_alt_enter_takes_the_offer() {
+    let root = temp("offer");
+    let p = root.join("proj");
+    std::fs::create_dir_all(&p).unwrap();
+    std::fs::write(p.join("Main.kt"), "").unwrap();
+    std::fs::write(p.join("Cargo.toml"), "").unwrap();
+    let open = || {
+        let mut a = app(&root);
+        a.state_dir = Some(root.join("state"));
+        a.open_path(&p.join("Cargo.toml"));
+        a.offer_project_kits();
+        settle(&mut a);
+        a
+    };
+    let mut a = open();
+    assert_eq!(toasts(&a), ["Packages for this project: kotlin"]);
+    assert_eq!(toasts(&open()), [""; 0], "only the first time");
+
+    // A package that installs without a network.
+    package(&root.join("pkg"));
+    a.toasts.clear();
+    a.toast_offer(
+        "offer",
+        crate::nav::ToastAction::Install(vec![packages::Spec::Dir(root.join("pkg"))]),
+    );
+    key(&mut a, KeyCode::Enter, KeyModifiers::ALT);
+    settle(&mut a);
+    assert_eq!(a.pkgs.installed.len(), 1);
     let _ = std::fs::remove_dir_all(&root);
 }

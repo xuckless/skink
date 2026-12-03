@@ -221,6 +221,7 @@ impl App {
         match self.overlay {
             Overlay::Settings(_) => self.render_settings_screen(frame, body),
             Overlay::Keys(_) => self.render_key_editor(frame, body),
+            Overlay::Packages(_) => self.render_catalog(frame, body),
             _ => {}
         }
         self.render_toasts(frame);

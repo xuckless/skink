@@ -73,9 +73,31 @@ pub struct Toast {
     pub text: String,
     pub level: Level,
     pub until: Instant,
+    pub action: ToastAction,
+}
+
+/// What a toast offers to do (Alt-Enter, or a click on it).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ToastAction {
+    None,
+    Install(Vec<crate::packages::Spec>),
+}
+
+impl ToastAction {
+    fn label(&self) -> Option<String> {
+        match self {
+            ToastAction::None => None,
+            ToastAction::Install(specs) => Some(match specs.as_slice() {
+                [one] => format!("Install {one}"),
+                many => format!("Install {} packages", many.len()),
+            }),
+        }
+    }
 }
 
 const TOAST_FOR: Duration = Duration::from_secs(4);
+/// Time to read an offer and take it.
+const OFFER_FOR: Duration = Duration::from_secs(20);
 const TOASTS_SHOWN: usize = 3;
 const MESSAGES_KEPT: usize = 100;
 
@@ -147,10 +169,56 @@ impl App {
             text,
             level,
             until: Instant::now() + TOAST_FOR,
+            action: ToastAction::None,
         });
         if self.toasts.len() > TOASTS_SHOWN {
             self.toasts.remove(0);
         }
+    }
+
+    /// A toast that offers to do something.
+    pub(crate) fn toast_offer(&mut self, text: impl Into<String>, action: ToastAction) {
+        self.toast(Level::Info, text);
+        if let Some(t) = self.toasts.last_mut() {
+            t.until = Instant::now() + OFFER_FOR;
+            t.action = action;
+        }
+    }
+
+    /// Alt-Enter: take the newest offer on screen. False when there is none.
+    pub(crate) fn take_toast_offer(&mut self) -> bool {
+        match self
+            .toasts
+            .iter()
+            .rposition(|t| t.action != ToastAction::None)
+        {
+            Some(i) => {
+                self.run_toast(i);
+                true
+            }
+            None => false,
+        }
+    }
+
+    fn run_toast(&mut self, i: usize) {
+        match self.toasts.remove(i).action {
+            ToastAction::None => {}
+            ToastAction::Install(specs) => self.start_install(specs),
+        }
+    }
+
+    /// A press on a toast that offers something. True when it was one.
+    pub(crate) fn toast_click(&mut self, at: ratatui::layout::Position) -> bool {
+        let hit = self
+            .toast_hits
+            .iter()
+            .find(|(r, _)| r.contains(at))
+            .map(|h| h.1)
+            .filter(|&i| i < self.toasts.len());
+        if let Some(i) = hit {
+            self.run_toast(i);
+        }
+        hit.is_some()
     }
 
     /// `:messages`
@@ -182,9 +250,10 @@ impl App {
         self.toasts.retain(|t| t.until > now);
     }
 
-    pub(crate) fn render_toasts(&self, frame: &mut Frame) {
-        let t = &self.theme;
+    pub(crate) fn render_toasts(&mut self, frame: &mut Frame) {
+        let t = self.theme;
         let area = self.areas.main;
+        let mut hits = Vec::new();
         // At most two thirds of the width and one line, so a long message
         // (a script's, a server's) never hides the text under it.
         let max = (area.width.saturating_mul(2) / 3).max(40.min(area.width));
@@ -192,8 +261,15 @@ impl App {
             // Display width (CJK, emoji), cut with `…` to fit; `:messages`
             // has the whole text.
             let first = toast.text.lines().next().unwrap_or("");
-            let text = crate::view::truncate(first, usize::from(max).saturating_sub(4));
-            let width = (unicode_width::UnicodeWidthStr::width(text.as_str()) as u16 + 4).min(max);
+            let button = toast
+                .action
+                .label()
+                .map_or_else(String::new, |l| format!(" {l} (Alt-Enter) "));
+            let button_w = unicode_width::UnicodeWidthStr::width(button.as_str());
+            let text = crate::view::truncate(first, usize::from(max).saturating_sub(4 + button_w));
+            let width =
+                (unicode_width::UnicodeWidthStr::width(text.as_str()) + 4 + button_w) as u16;
+            let width = width.min(max);
             // Bottom-right, newest lowest: the top lines (where a file
             // starts, and its first line is read) stay visible.
             let Some(y) = area.bottom().checked_sub(1 + i as u16) else {
@@ -221,10 +297,15 @@ impl App {
                         format!("{text} "),
                         Style::new().fg(t.c(t.fg)).bg(t.c(t.bg_popup)),
                     ),
+                    Span::styled(button, Style::new().fg(t.c(t.bg_dark)).bg(t.c(t.blue))),
                 ])),
                 r,
             );
+            if toast.action != ToastAction::None {
+                hits.push((r, self.toasts.len() - 1 - i));
+            }
         }
+        self.toast_hits = hits;
     }
 
     // ---- scrollbar marks ---------------------------------------------------

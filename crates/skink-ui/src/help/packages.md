@@ -2,16 +2,33 @@
 
 Built in: Rust, TypeScript/TSX, JavaScript, Python, Go, JSON, TOML, Bash, Markdown and YAML. Everything else is a package: Zig, Dart, HTML, CSS, Lua, Make, INI, diff, XML/SVG, and kits for Kotlin, Java, C/C++, C#, Ruby, PHP, Swift, Elixir, Haskell, Scala, Nix, Svelte and SQL.
 
-Opening a file with no grammar says which package to install: "No grammar for .kt: :install kotlin".
+Opening a file with no grammar offers the package for it: press Alt-Enter or click the offer. The first time you open a project, Skink offers the packages its files need the same way (it looks at file names only, and goes online only when you accept).
 
 | In Skink | From a shell | Does |
 |---|---|---|
 | `:install kotlin` | `skink --install kotlin` | a verified package by name |
 | `:install .` | `skink --install .` | what this project needs (asks first; `-y` yes) |
 | `:uninstall NAME` | `skink --uninstall NAME` | remove everything it placed |
-| `:packages` | `skink --list` | what is installed |
-| | `skink --search TEXT` | find packages |
-| | `skink --update-packages` | update them |
+| `:packages` | | the catalog: browse and install |
+| `:packages list` | `skink --list` | what is installed |
+| in the catalog | `skink --search TEXT` | find packages |
+| in the catalog | `skink --update-packages` | update them |
+
+## The catalog
+
+`:packages` lists what is installed, what this project could use, and everything in the package index. Type to search.
+
+| Key | Does |
+|---|---|
+| Enter | install, or update an installed package |
+| Delete | remove it |
+| Ctrl-D | turn it off or on without removing it |
+| Ctrl-U | update everything installed |
+| Esc | clear the search, then close |
+
+A running install shows its current step in its row.
+
+## Other sources
 
 Other sources: `owner/repo[/pkg][@tag]` (any GitHub release, unverified) and `./my-package` (a folder with a skink-package.toml). A project lists its own in `.skink/packages.json`: `{"packages": ["kotlin"]}`. `:packages disable NAME` keeps a package but turns it off.
 

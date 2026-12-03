@@ -451,7 +451,7 @@ fn a_project_asks_for_the_kits_its_files_need() {
     write(&p.join("vendor/x.rb"), "");
     std::fs::create_dir_all(p.join(".git")).unwrap();
     let s = store(&root);
-    let plan = s.project_plan(&p).unwrap();
+    let plan = s.project_plan(&p, true).unwrap();
     let names: Vec<String> = plan.iter().map(|(s, _)| s.to_string()).collect();
     assert_eq!(names, ["kotlin", "make"]);
     assert_eq!(plan[0].1, "3 files (.kt, .kts)");
@@ -461,7 +461,7 @@ fn a_project_asks_for_the_kits_its_files_need() {
         &p.join(".skink/packages.json"),
         r#"{"packages": ["font-pack", "me/x"]}"#,
     );
-    let plan = s.project_plan(&p).unwrap();
+    let plan = s.project_plan(&p, true).unwrap();
     let names: Vec<String> = plan.iter().map(|(s, _)| s.to_string()).collect();
     assert_eq!(names, ["font-pack", "me/x"]);
     let _ = std::fs::remove_dir_all(&root);

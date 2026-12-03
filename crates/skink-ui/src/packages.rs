@@ -1290,7 +1290,12 @@ impl Store {
     }
 
     /// `--install .`: what the project in `root` needs.
-    pub fn project_plan(&self, root: &Path) -> Result<Vec<(Spec, String)>, String> {
+    /// `with_index` also asks the package index for newer packages.
+    pub fn project_plan(
+        &self,
+        root: &Path,
+        with_index: bool,
+    ) -> Result<Vec<(Spec, String)>, String> {
         let listed = root.join(".skink").join("packages.json");
         if listed.is_file() {
             let text = std::fs::read_to_string(&listed).map_err(|e| e.to_string())?;
@@ -1334,7 +1339,7 @@ impl Store {
             }
         }
         let mut plan: Vec<(usize, Spec, String)> = Vec::new();
-        for e in self.registry(true) {
+        for e in self.registry(with_index) {
             if self.is_installed(&e.name) {
                 continue;
             }

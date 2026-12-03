@@ -4,11 +4,11 @@
 //! file with no grammar gets one hint per type.
 
 use crate::App;
-use crate::nav::Level;
+use crate::nav::{Level, ToastAction};
 use crate::packages::{self, Active, Installed, Job, Spec, Store, When};
 use std::collections::BTreeSet;
 use std::path::Path;
-use std::sync::mpsc::{Receiver, channel};
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 #[derive(Default)]
 pub(crate) struct Packages {
@@ -17,23 +17,60 @@ pub(crate) struct Packages {
     pub(crate) work: Vec<Work>,
     /// File types already hinted this session.
     hinted: BTreeSet<String>,
+    /// The package index, asked for when the catalog first opens.
+    pub(crate) index: Index,
+    /// What this project could use that is not installed.
+    pub(crate) recommended: Vec<(Spec, String)>,
     /// Scripts and project settings waiting for the trust question, asked
     /// one at a time.
     pub(crate) to_trust: Vec<crate::script::TrustAsk>,
+}
+
+#[derive(Default)]
+pub(crate) enum Index {
+    #[default]
+    NotAsked,
+    Loading,
+    Loaded(Vec<packages::Entry>),
+    Failed(String),
 }
 
 /// Background package work.
 pub(crate) enum Work {
     Install {
         label: String,
+        /// The step it is at, for the catalog.
+        at: String,
         rx: Receiver<Job>,
     },
     /// `:install .` working out what the project needs.
-    Plan(Receiver<Result<Vec<(Spec, String)>, String>>),
+    Plan {
+        rx: Receiver<Plan>,
+        then: AfterPlan,
+        root: std::path::PathBuf,
+    },
+    /// The package index, for the catalog.
+    Index(Receiver<Result<Vec<packages::Entry>, String>>),
 }
 
+type Plan = Result<Vec<(Spec, String)>, String>;
+
+/// What a project's package list is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AfterPlan {
+    /// `:install .`: ask, then install.
+    Ask,
+    /// A project opened for the first time: offer them in a toast.
+    Offer,
+    /// The catalog's "for this project".
+    Recommend,
+}
+
+/// Projects whose packages were offered already, one path per line.
+const OFFERED: &str = "offered-packages.txt";
+
 impl App {
-    fn pkg_store(&self) -> Option<Store> {
+    pub(crate) fn pkg_store(&self) -> Option<Store> {
         self.data_dir.clone().map(Store::at)
     }
 
@@ -101,6 +138,7 @@ impl App {
             }
         }
         self.refresh_packages_view();
+        self.refresh_catalog();
     }
 
     /// "No grammar for X: :install Y", once per file type.
@@ -122,10 +160,69 @@ impl App {
                 .unwrap_or_default(),
         };
         if self.pkgs.hinted.insert(kind.clone()) {
-            self.toast(
-                Level::Info,
-                format!("No grammar for {kind}: :install {name}"),
+            self.toast_offer(
+                format!("No grammar for {kind}"),
+                ToastAction::Install(vec![Spec::Name(name.to_owned())]),
             );
+        }
+    }
+
+    /// The first time a project opens: offer the packages it needs. Looks
+    /// at file names only, on a worker, against the built-in package list.
+    pub(crate) fn offer_project_kits(&mut self) {
+        let root = self.project_root();
+        let Some(state) = &self.state_dir else { return };
+        let offered = std::fs::read_to_string(state.join(OFFERED)).unwrap_or_default();
+        if self.lean_process()
+            || crate::project_root_of(&root).is_none()
+            || offered.lines().any(|l| Path::new(l) == root)
+        {
+            return;
+        }
+        self.plan_packages(root, AfterPlan::Offer);
+    }
+
+    /// Work out on a worker what the project in `root` needs.
+    pub(crate) fn plan_packages(&mut self, root: std::path::PathBuf, then: AfterPlan) {
+        let (tx, rx) = channel();
+        let wake = self.wake.clone();
+        let store = self.pkg_store();
+        let scan = root.clone();
+        std::thread::spawn(move || {
+            let plan = store
+                .ok_or_else(|| "no data folder (set SKINK_DATA_DIR)".to_owned())
+                .and_then(|s| s.project_plan(&scan, then == AfterPlan::Ask));
+            let _ = tx.send(plan);
+            if let Some(w) = wake {
+                w();
+            }
+        });
+        self.pkgs.work.push(Work::Plan { rx, then, root });
+    }
+
+    fn offer_kits(&mut self, plan: Vec<(Spec, String)>, root: &Path) {
+        let names: Vec<String> = plan.iter().map(|(s, _)| s.to_string()).collect();
+        let shown = match names.as_slice() {
+            [a, b, c, rest @ ..] if !rest.is_empty() => {
+                format!("{a}, {b}, {c} and {} more", rest.len())
+            }
+            all => all.join(", "),
+        };
+        self.toast_offer(
+            format!("Packages for this project: {shown}"),
+            ToastAction::Install(plan.into_iter().map(|(s, _)| s).collect()),
+        );
+        // Offered once; `:packages` lists them any time.
+        if let Some(state) = &self.state_dir {
+            use std::io::Write;
+            let _ = std::fs::create_dir_all(state);
+            let file = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(state.join(OFFERED));
+            if let Ok(mut f) = file {
+                let _ = writeln!(f, "{}", root.display());
+            }
         }
     }
 
@@ -138,20 +235,7 @@ impl App {
             return;
         }
         if arg == "." {
-            let root = self.project_root();
-            let (tx, rx) = channel();
-            let wake = self.wake.clone();
-            let store = self.pkg_store();
-            std::thread::spawn(move || {
-                let plan = store
-                    .ok_or_else(|| "no data folder (set SKINK_DATA_DIR)".to_owned())
-                    .and_then(|s| s.project_plan(&root));
-                let _ = tx.send(plan);
-                if let Some(w) = wake {
-                    w();
-                }
-            });
-            self.pkgs.work.push(Work::Plan(rx));
+            self.plan_packages(self.project_root(), AfterPlan::Ask);
             self.toast(Level::Info, "Looking at the project's files...");
             return;
         }
@@ -183,7 +267,11 @@ impl App {
                 });
             });
             self.toast(Level::Info, format!("Installing {label}..."));
-            self.pkgs.work.push(Work::Install { label, rx });
+            self.pkgs.work.push(Work::Install {
+                label,
+                at: "waiting".into(),
+                rx,
+            });
         }
     }
 
@@ -193,23 +281,35 @@ impl App {
         }
         let mut done = Vec::new();
         let mut plans = Vec::new();
-        self.pkgs.work.retain(|w| match w {
-            Work::Install { label, rx } => {
+        let mut index = None;
+        self.pkgs.work.retain_mut(|w| match w {
+            Work::Install { label, at, rx } => {
                 let mut finished = false;
                 while let Ok(j) = rx.try_recv() {
                     if matches!(j, Job::Done(_) | Job::Failed { .. }) {
                         done.push((label.clone(), j));
                         finished = true;
+                    } else {
+                        *at = j.to_string();
                     }
                 }
                 !finished
             }
-            Work::Plan(rx) => match rx.try_recv() {
+            Work::Plan { rx, then, root } => match rx.try_recv() {
                 Ok(p) => {
-                    plans.push(p);
+                    plans.push((p, *then, root.clone()));
                     false
                 }
-                Err(_) => true,
+                Err(TryRecvError::Empty) => true,
+                Err(TryRecvError::Disconnected) => false,
+            },
+            Work::Index(rx) => match rx.try_recv() {
+                Ok(i) => {
+                    index = Some(i);
+                    false
+                }
+                Err(TryRecvError::Empty) => true,
+                Err(TryRecvError::Disconnected) => false,
             },
         });
         let mut changed = false;
@@ -218,10 +318,10 @@ impl App {
                 Job::Done(d) => {
                     changed = true;
                     // Its hint and "Installing..." are answered now.
-                    let hint = format!(":install {}", d.name);
+                    let hint = ToastAction::Install(vec![Spec::Name(d.name.clone())]);
                     let busy = format!("Installing {label}");
                     self.toasts
-                        .retain(|t| !t.text.ends_with(&hint) && !t.text.starts_with(&busy));
+                        .retain(|t| t.action != hint && !t.text.starts_with(&busy));
                     let mut msg = job.to_string();
                     // "Adds ..." says what changed; the other notes are
                     // things to do. Never only a cut-off toast: each to-do is
@@ -246,16 +346,26 @@ impl App {
         if changed {
             self.reload_packages();
         }
-        for plan in plans {
-            match plan {
-                Ok(p) if p.is_empty() => self.toast(
+        if let Some(i) = index {
+            self.pkgs.index = match i {
+                Ok(v) => Index::Loaded(v),
+                Err(e) => Index::Failed(e),
+            };
+        }
+        for (plan, then, root) in plans {
+            match (then, plan) {
+                (AfterPlan::Recommend, p) => self.pkgs.recommended = p.unwrap_or_default(),
+                (AfterPlan::Offer, Ok(p)) if !p.is_empty() => self.offer_kits(p, &root),
+                (AfterPlan::Offer, _) => {}
+                (AfterPlan::Ask, Ok(p)) if p.is_empty() => self.toast(
                     Level::Info,
                     "This project needs no packages that are not installed",
                 ),
-                Ok(p) => self.open_choice(crate::prompt::Choice::InstallPlan(p)),
-                Err(e) => self.toast(Level::Error, e),
+                (AfterPlan::Ask, Ok(p)) => self.open_choice(crate::prompt::Choice::InstallPlan(p)),
+                (AfterPlan::Ask, Err(e)) => self.toast(Level::Error, e),
             }
         }
+        self.refresh_catalog();
     }
 
     /// `:uninstall NAME`
@@ -273,15 +383,16 @@ impl App {
         }
     }
 
-    /// `:packages [enable NAME | disable NAME]`
+    /// `:packages [list | enable NAME | disable NAME]`
     pub(crate) fn packages_cmd(&mut self, args: &[&str]) {
         let toggle = match args {
             ["enable", n] => Some((*n, true)),
             ["disable", n] => Some((*n, false)),
-            [] => None,
+            [] => return self.open_catalog(),
+            ["list"] => None,
             _ => {
                 self.doc.editor.message =
-                    Some("usage: :packages [enable NAME | disable NAME]".into());
+                    Some("usage: :packages [list | enable NAME | disable NAME]".into());
                 return;
             }
         };

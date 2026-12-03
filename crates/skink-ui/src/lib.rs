@@ -15,6 +15,7 @@ mod ai;
 mod aiview;
 mod autosave;
 pub mod bigfile;
+mod catalog;
 mod clip;
 mod commands;
 mod compare;
@@ -133,6 +134,8 @@ enum Overlay {
     Keys(Box<keyed::KeyEditor>),
     /// An open menu of the menu bar (F10).
     Menu(Box<menu::Menu>),
+    /// `:packages`: the package catalog over the window.
+    Packages(Box<catalog::Catalog>),
     /// A right-click menu.
     Context(Box<context::ContextMenu>),
 }
@@ -294,6 +297,8 @@ pub struct App {
     jumps: nav::JumpList,
     /// Short notes in the corner that expire.
     toasts: Vec<nav::Toast>,
+    /// Toasts that offer something, as drawn last (index in `toasts`).
+    toast_hits: Vec<(Rect, usize)>,
     /// Every toast's full text, newest last (`:messages`).
     messages: std::collections::VecDeque<String>,
     /// Lua scripts (see `script.rs`), their status-bar items and the
@@ -406,6 +411,7 @@ impl App {
             docks: docks::Docks::default(),
             jumps: nav::JumpList::default(),
             toasts: Vec::new(),
+            toast_hits: Vec::new(),
             messages: std::collections::VecDeque::new(),
             script: script::Scripting::Off,
             script_status: Vec::new(),
@@ -1787,6 +1793,9 @@ pub fn run(mut app: App, exit_after_first_frame: bool) -> io::Result<Exit> {
     }
     app.osc52 = true;
     app.load_packages();
+    if !exit_after_first_frame {
+        app.offer_project_kits();
+    }
     app.load_project_env();
     app.lsp_attach_live();
     app.start_update_check();

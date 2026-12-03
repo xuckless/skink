@@ -122,7 +122,7 @@ fn install_all(store: &Store, specs: &[Spec], when: When) -> u8 {
 
 fn install_project(store: &Store, yes: bool) -> u8 {
     let root = std::env::current_dir().unwrap_or_default();
-    let plan = match store.project_plan(&root) {
+    let plan = match store.project_plan(&root, true) {
         Ok(p) => p,
         Err(e) => {
             eprintln!("skink: {e}");

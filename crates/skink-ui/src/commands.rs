@@ -93,8 +93,8 @@ pub static COMMANDS: &[Cmd] = &[
     Cmd {
         name: "packages",
         aliases: &[],
-        args: "[enable NAME | disable NAME]",
-        about: "installed packages; turn one off or on without removing it",
+        args: "[list | enable NAME | disable NAME]",
+        about: "package catalog: search, install, update, turn off, remove",
         run: |app, args| app.packages_cmd(args),
     },
     Cmd {

@@ -145,8 +145,8 @@ impl App {
             .collect();
         let t = self.theme;
         if let Overlay::Context(c) = &mut self.overlay {
-            let at = (c.at.x, c.at.y);
-            c.list.render(frame, &t, at, &keys);
+            let at = c.at;
+            c.list.render(frame, &t, at, 0, &keys);
         }
     }
 }

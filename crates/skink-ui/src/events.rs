@@ -117,6 +117,7 @@ impl App {
         match self.overlay {
             Overlay::Settings(_) => return self.settings_screen_paste(s),
             Overlay::Keys(_) => return self.key_editor_paste(s),
+            Overlay::Packages(_) => return self.catalog_paste(s),
             Overlay::Menu(_) | Overlay::Context(_) => return,
             _ => {}
         }
@@ -159,12 +160,23 @@ impl App {
             Overlay::Keys(_) => return self.key_editor_key(ev),
             Overlay::Menu(_) => return self.menu_key_event(ev),
             Overlay::Context(_) => return self.context_key(ev),
+            Overlay::Packages(_) => return self.catalog_key(ev),
             _ => {}
         }
         let Some(spec) = input::key_spec(ev) else {
             return;
         };
         if self.ai_key(&spec) {
+            return;
+        }
+        if spec
+            == (KeySpec {
+                alt: true,
+                ..plain(Key::Enter)
+            })
+            && !(self.active_is_term() && self.focus() == Focus::Main)
+            && self.take_toast_offer()
+        {
             return;
         }
 
@@ -631,12 +643,16 @@ impl App {
             Overlay::Settings(_) => return self.settings_screen_mouse(m),
             Overlay::Keys(_) => return self.key_editor_mouse(m),
             Overlay::Context(_) => return self.context_mouse(m),
+            Overlay::Packages(_) => return self.catalog_mouse(m),
             _ => {}
         }
         if self.menu_mouse(m) {
             return;
         }
         let pos = Position::new(m.column, m.row);
+        if matches!(m.kind, MouseEventKind::Down(MouseButton::Left)) && self.toast_click(pos) {
+            return;
+        }
         if self.border_drag(m) {
             return;
         }
