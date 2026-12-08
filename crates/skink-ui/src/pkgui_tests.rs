@@ -11,6 +11,16 @@ fn temp(name: &str) -> PathBuf {
     d
 }
 
+/// Installed grammars live in skink-syntax's process-wide registry, and
+/// these tests install the same one: one at a time, each starting without
+/// it, or a test finds the grammar another one registered (Windows CI).
+fn serial() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    skink_syntax::unregister_grammar("skinktest");
+    guard
+}
+
 fn app(root: &Path) -> App {
     let mut a = App::new(
         Editor::new(Buffer::empty()),
@@ -71,6 +81,7 @@ extensions = ["skui"]
 
 #[test]
 fn an_installed_package_colours_files_at_once_and_disabling_it_stops() {
+    let _serial = serial();
     let root = temp("install");
     package(&root.join("pkg"));
     std::fs::write(root.join("a.skui"), "let x = 42\n").unwrap();
@@ -109,6 +120,7 @@ fn an_installed_package_colours_files_at_once_and_disabling_it_stops() {
 
 #[test]
 fn a_file_without_a_grammar_suggests_its_package_once() {
+    let _serial = serial();
     let root = temp("hint");
     for f in ["a.kt", "b.kt", "c.unknownext"] {
         std::fs::write(root.join(f), "").unwrap();
@@ -127,6 +139,7 @@ fn a_file_without_a_grammar_suggests_its_package_once() {
 
 #[test]
 fn install_dot_asks_before_installing_what_the_project_needs() {
+    let _serial = serial();
     let root = temp("dot");
     let p = root.join("proj");
     std::fs::create_dir_all(p.join("src")).unwrap();
@@ -153,6 +166,7 @@ fn install_dot_asks_before_installing_what_the_project_needs() {
 
 #[test]
 fn a_package_script_asks_once_per_version() {
+    let _serial = serial();
     let root = temp("script");
     let pkg = root.join("pkg");
     std::fs::create_dir_all(&pkg).unwrap();
@@ -209,6 +223,7 @@ fn key(a: &mut App, code: KeyCode, mods: KeyModifiers) {
 
 #[test]
 fn the_catalog_lists_installs_and_removes() {
+    let _serial = serial();
     let root = temp("catalog");
     package(&root.join("pkg"));
     let mut a = app(&root);
@@ -249,6 +264,7 @@ fn the_catalog_lists_installs_and_removes() {
 
 #[test]
 fn a_new_project_offers_its_packages_once_and_alt_enter_takes_the_offer() {
+    let _serial = serial();
     let root = temp("offer");
     let p = root.join("proj");
     std::fs::create_dir_all(&p).unwrap();
