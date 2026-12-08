@@ -19,7 +19,7 @@ Keys follow Micro; [every key](keys) has a list.
 | Ctrl-U | start / stop recording a macro (● REC in the status line) |
 | Ctrl-J | replay the macro |
 
-Right-click the text for a menu: cut, copy, paste, go to definition, rename, code actions, AI prompt. It also lists a quick fix where there is a problem, extract, sort and search when text is selected, and open or copy on a link.
+Right-click the text for a menu: cut, copy, paste, refactor, AI prompt. It lists only what fits the click: go to definition, references and rename on a name a language server knows, code actions and format when a server has the file, a breakpoint in a file on disk, a quick fix where there is a problem, extract, sort and search when text is selected, and open or copy on a link.
 
 Right-click beside the line numbers for breakpoints, the git change on that line, folding and blame. Click the branch, the line endings or the language server in the status line for their menus: switch branch, encoding, indentation, restart the server. `:set indent=tabs` or `:set indent=4` says what Tab inserts; `:reindent spaces` or `:reindent tabs` rewrites the file's indentation.
 

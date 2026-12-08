@@ -293,6 +293,62 @@ fn terminal_tab_runs_a_command_and_shows_output() {
     assert!(!a.active_is_term());
 }
 
+/// A program in a terminal tab says it waits for permission (OSC 7501) and
+/// how to resume it (OSC 7577, signed with the tab's own token): the tab
+/// shows it, Skink passes it on, the session keeps the command, and a
+/// right press in the terminal opens the terminal's menu.
+#[cfg(unix)]
+#[test]
+fn terminal_programs_report_status_and_resume() {
+    let mut a = app("");
+    let script = r#"printf '\033]7501;state=blocked:kind=permission:app=claude\033\\'
+body="pid=$$:time=$(date +%s):argv=bnZpbQ==,LVM="
+mac=$(printf '%s:%s' "$body" "$OSC7577_TOKEN" | { sha256sum 2>/dev/null || shasum -a 256; } | cut -c1-64)
+printf '\033]7577;%s:mac=%s\033\\' "$body" "$mac"
+sleep 5"#;
+    a.open_terminal(CommandSpec::new("sh").args(["-c", script]))
+        .unwrap();
+    let _ = screen(&mut a, 90, 20);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let reported = |a: &mut App| {
+        let p = a.active_term().unwrap();
+        !p.status.is_empty() && p.resume.held != crate::resume::Held::Nothing
+    };
+    while !reported(&mut a) && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        a.poll_terminals();
+    }
+    assert!(reported(&mut a), "both reports arrive");
+    let s = screen(&mut a, 90, 20);
+    assert!(s[0].contains("waiting"), "the tab says it waits: {s:?}");
+    let pid = a.active_term().unwrap().term.process_id().unwrap();
+    let out = a.status_reports();
+    assert!(
+        out.contains(&format!(
+            "state=blocked:kind=permission:id=t{pid}:app=claude"
+        )),
+        "passed on to the outer terminal: {out:?}"
+    );
+    let saved = a.session_snapshot();
+    assert!(
+        matches!(&saved.tabs[..], [crate::session::SavedTab::Shell { resume: Some(c), .. }]
+            if c.argv == ["nvim", "-S"]),
+        "{saved:?}"
+    );
+    let m = a.areas.main;
+    a.handle_mouse(MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Right),
+        column: m.x + 2,
+        row: m.y + 2,
+        modifiers: KeyModifiers::NONE,
+    });
+    let Overlay::Context(c) = &a.overlay else {
+        panic!("no menu");
+    };
+    assert_eq!(c.labels()[0], "Paste");
+    a.close_terminal();
+}
+
 #[cfg(unix)]
 #[test]
 fn several_terminal_tabs_keep_their_own_titles() {
@@ -2573,7 +2629,7 @@ fn session_round_trips_tabs_cursors_splits_and_tree() {
     a.shutdown();
 
     let mut b = app("");
-    b.state_dir = Some(state);
+    b.state_dir = Some(state.clone());
     assert!(b.restore_session(proj.clone()));
     // The empty start-up buffer is gone; both files are back.
     let names: Vec<String> = (0..b.tabs.len())
@@ -2595,6 +2651,30 @@ fn session_round_trips_tabs_cursors_splits_and_tree() {
     c.apply_session(&saved);
     assert_eq!(c.doc.title(), "a.txt");
     assert_eq!(c.doc_count(), 1);
+    // Only the user may read the file (it can hold resume commands).
+    let file = std::fs::read_dir(state.join("session"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&file).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+    // A damaged file is set aside with a warning, not overwritten later.
+    std::fs::write(&file, "{ not json").unwrap();
+    let mut e = app("");
+    e.state_dir = Some(state.clone());
+    assert!(!e.restore_session(proj.clone()));
+    assert!(
+        e.toasts
+            .iter()
+            .any(|t| t.text.contains("could not be read"))
+    );
+    assert!(file.with_extension("json.bad").exists() && !file.exists());
     std::fs::remove_dir_all(&d).unwrap();
 }
 
@@ -4217,7 +4297,7 @@ fn right_click_opens_a_menu_for_what_was_clicked() {
         ("gutter", main.x, main.y, "Log message here"),
         ("format", format_x, status, "Use CRLF line endings"),
         ("server", server_x, status, "Restart language server"),
-        ("text", main.x + 6, main.y, "Go to definition"),
+        ("text", main.x + 6, main.y, "Refactor this"),
         ("tree", 3, a.areas.tree.y + 3, "Rename\u{2026}"),
         ("tab", tab_x, 0, "Close others"),
     ] {
@@ -4242,6 +4322,15 @@ fn right_click_opens_a_menu_for_what_was_clicked() {
     let plain = entries(&mut a, Spot::Text);
     assert_eq!(plain[0], "Cut", "{plain:?}");
     assert!(!plain.contains(&"Sort lines"));
+    // No language server has the file: none of its entries.
+    for lsp in [
+        "Go to definition",
+        "Rename symbol",
+        "Format",
+        "Code actions",
+    ] {
+        assert!(!plain.contains(&lsp), "{lsp}: {plain:?}");
+    }
     assert!(!entries(&mut a, Spot::Gutter).contains(&"Stage change"));
     a.doc.editor.goto(Some(1), Some(7));
     assert_eq!(entries(&mut a, Spot::Text)[..2], ["Open link", "Copy link"]);

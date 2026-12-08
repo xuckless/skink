@@ -266,6 +266,12 @@ fn main() -> ExitCode {
         app.request_lsp();
     }
     app.set_launch(mode);
+    // Rex and other terminals that resume programs (OSC 7577): the full
+    // editor tells them how to come back. Lean mode belongs to git or
+    // another tool, and `skink ssh`'s remote side to the local one.
+    if !lean_mode && remote_token.is_none() && !exit_after_first_frame {
+        app.set_resume_token(std::env::var(skink_core::RESUME_TOKEN_VAR).ok());
+    }
     // Unsaved edits a crashed or killed Skink left behind come back as
     // unsaved tabs (lean mode never touches them).
     if !exit_after_first_frame {

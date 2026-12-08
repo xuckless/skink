@@ -17,6 +17,18 @@ In a terminal tab every key goes to the program, except Alt-1…9 and the keys b
 
 In the history tab Ctrl-F searches, Shift+arrows select, Ctrl-C copies and Enter on a `file:line` opens it.
 
+Right-click inside a terminal (unless the program in it uses the mouse) to paste, search its history, jump between prompts, select the last output, or start a finished program again.
+
+## Programs that report what they do
+
+Programs in a terminal tab can say what they are doing (the program status protocol, OSC 7501): the tab shows `…` while one works, `waiting` when it needs you (an agent asking permission), `✓` when it finished and `failed` when it failed, until you type in it.
+
+They can also say how to bring them back (the program resume protocol, OSC 7577): each tab gives its program a token of its own (`OSC7577_TOKEN`), and a report signed with it is kept with the session. Next time the project opens, that program starts again in its folder instead of a plain shell. Reports with a wrong signature, an old time or from a process outside the tab are ignored. Off with `"resumeprograms": false`.
+
+## Inside Rex
+
+In Superlogical's Rex, Skink reports what it is doing: working while AI answers or packages install, waiting while an agent asks permission, done when an answer is ready. A program waiting in one of Skink's terminal tabs shows up in Rex too. Skink also tells Rex how to bring it back after a restart, as far as Rex's resume settings allow: in a project, with its session (tabs, splits, shells and the programs that reported); otherwise with the files it had open. Quitting Skink yourself tells Rex not to bring it back. Language servers, agents and debuggers never get Rex's token.
+
 ## Shell integration
 
 Skink adds prompt marks (OSC 133) to the bash, zsh, fish and PowerShell it starts. Your own rc files (oh-my-zsh, starship, …) load first and unchanged, and are never edited. The marks power prompt jumps, output selection and exact output for Alt-Shift-E. Off with `"terminal.shellintegration": false`; without marks Alt-Shift-E guesses the last command from the screen.
@@ -44,4 +56,4 @@ Where your terminal can do it, Skink also draws:
 - wavy coloured underlines under errors, warnings and hints
 - real links: Markdown links, web addresses, and `file:line` in terminal tabs. Open them the way your terminal opens links. Most need Shift as well, because Skink uses the mouse.
 - a bar cursor where you type and a block elsewhere
-- progress in the tab or taskbar while a language server indexes, a package installs or AI works (Ghostty, WezTerm, Windows Terminal)
+- progress in the tab or taskbar while a language server indexes, a package installs or AI works (Ghostty, Rex, WezTerm, Windows Terminal)

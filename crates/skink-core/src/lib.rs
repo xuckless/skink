@@ -20,6 +20,12 @@ pub use buffer::{
     Access, Buffer, ByteEdit, DiskChange, DiskStamp, Encoding, LineEnding, ReadOnly, TextPoint,
 };
 pub use command::{Command, CommandRegistry};
+
+/// The program resume protocol's token (OSC 7577). Skink reports for itself,
+/// so the programs it starts must not inherit it: a language server, agent
+/// or debug adapter could otherwise register a command that the outer
+/// terminal later runs. Terminal tabs get a token of their own.
+pub const RESUME_TOKEN_VAR: &str = "OSC7577_TOKEN";
 pub use editor::{Conflict, Cursor, Editor, Request, Resolution, Unit, ViewState};
 pub use fold::{Fold, Folds};
 pub use lineops::TextCase;

@@ -15,12 +15,14 @@
 //! ```
 #![forbid(unsafe_code)]
 
+pub mod base64;
 mod emu;
 mod keys;
 mod mouse;
 mod screen;
 mod shellint;
 mod sniff;
+mod status;
 mod term;
 mod vt;
 
@@ -29,4 +31,5 @@ pub use keys::{KeyInput, TermKey, encode_key};
 pub use mouse::{MouseButton, MouseEvent, MouseKind};
 pub use screen::{Attrs, Cell, Color, Cursor, CursorShape, MouseMode, Screen};
 pub use shellint::{Integration, Shell, integrate};
+pub use status::{Need, State, Status, most_urgent};
 pub use term::{CommandSpec, ExitStatus, Term, TermEvent, WakeFn};

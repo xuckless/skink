@@ -13,6 +13,6 @@ A JSON file (also JSONC, JSON5 and JSON Lines) shows as a tree. Enter, Space or 
 
 Opening a PNG, JPEG or WebP file (also from the file tree) shows the picture. An SVG opens as text; Alt-V shows the picture. `+` / `-` zoom in on the middle, `0` resets.
 
-Pictures use what your terminal has: Kitty graphics (Kitty, Ghostty), iTerm2 images (iTerm2, WezTerm) or Sixel (foot, Konsole, Windows Terminal). Anywhere else, and inside tmux, they are drawn with coloured blocks. `"images"` chooses one of `"kitty"`, `"iterm"`, `"sixel"`, `"blocks"` or `"off"` instead of `"auto"`.
+Pictures use what your terminal has: Kitty graphics (Kitty, Ghostty, Rex), iTerm2 images (iTerm2, WezTerm) or Sixel (foot, Konsole, Windows Terminal). Anywhere else, and inside tmux, they are drawn with coloured blocks. `"images"` chooses one of `"kitty"`, `"iterm"`, `"sixel"`, `"blocks"` or `"off"` instead of `"auto"`.
 
 This help is drawn the same way.

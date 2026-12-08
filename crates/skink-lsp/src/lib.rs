@@ -40,6 +40,7 @@ pub use registry::{
     Language, Override, ServerRegistry, ServerStatus, Source, default_languages, find_in_path,
     find_server, language_in, merge_overrides,
 };
+pub use skink_core::RESUME_TOKEN_VAR;
 pub use types::*;
 
 /// What the editor asks of a language-intelligence backend. All methods are

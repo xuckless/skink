@@ -324,6 +324,14 @@ impl App {
                 title: p.title().to_owned(),
                 marker: if p.exited() {
                     Some(("exited", t.red))
+                } else if let Some(s) = skink_term::most_urgent(&p.status) {
+                    match s.state {
+                        skink_term::State::Blocked { .. } => Some(("waiting", t.yellow)),
+                        skink_term::State::Error => Some(("failed", t.red)),
+                        skink_term::State::Working { .. } => Some(("\u{2026}", t.blue)),
+                        skink_term::State::Done => Some(("\u{2713}", t.green)),
+                        skink_term::State::Idle => p.activity.then_some(("\u{2022}", t.green)),
+                    }
                 } else if p.activity {
                     Some(("\u{2022}", t.green))
                 } else {

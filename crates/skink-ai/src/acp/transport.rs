@@ -107,6 +107,7 @@ impl Drop for ChildProcess {
 pub fn spawn(spec: &AgentSpec) -> io::Result<Transport> {
     let mut cmd = Command::new(resolve_program(&spec.program));
     cmd.args(&spec.args)
+        .env_remove(skink_core::RESUME_TOKEN_VAR)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());

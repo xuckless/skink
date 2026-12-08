@@ -341,6 +341,7 @@ impl LspClient {
     pub fn spawn_with(spec: ServerSpec, root_uri: &str, sink: EventSink) -> Result<LspClient> {
         let mut cmd = Command::new(&spec.program);
         cmd.args(&spec.args)
+            .env_remove(skink_core::RESUME_TOKEN_VAR)
             .envs(spec.env.iter().map(|(k, v)| (k, v)))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

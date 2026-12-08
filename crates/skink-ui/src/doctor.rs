@@ -58,6 +58,8 @@ pub struct Check {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Terminal {
     Tmux,
+    /// Superlogical's Rex (terminal and multiplexer on libghostty).
+    Rex,
     Kitty,
     Ghostty,
     WezTerm,
@@ -79,6 +81,10 @@ pub enum Terminal {
 /// multiplexer comes before the terminal it runs in.
 const TERMINALS: &[(&str, &str, Terminal)] = &[
     ("TMUX", "", Terminal::Tmux),
+    // Rex panes may carry the variables of the terminal its server was
+    // started from, so it comes before them.
+    ("REX_BLOCK", "", Terminal::Rex),
+    ("TERM", "xterm-rex", Terminal::Rex),
     ("KITTY_WINDOW_ID", "", Terminal::Kitty),
     ("GHOSTTY_RESOURCES_DIR", "", Terminal::Ghostty),
     ("WEZTERM_EXECUTABLE", "", Terminal::WezTerm),
@@ -98,6 +104,11 @@ const TERMINALS: &[(&str, &str, Terminal)] = &[
     ("TERM", "linux", Terminal::Console),
     ("TERM", "dumb", Terminal::Console),
 ];
+
+/// The terminal Skink runs in, from its environment.
+pub fn this_terminal() -> Terminal {
+    terminal(&|k| std::env::var(k).ok())
+}
 
 pub fn terminal(var: &dyn Fn(&str) -> Option<String>) -> Terminal {
     TERMINALS
@@ -468,6 +479,11 @@ mod tests {
                 Terminal::Tmux,
             ),
             (&[("TERM", "xterm-kitty")], Terminal::Kitty),
+            (
+                &[("REX_BLOCK", "block:1"), ("GHOSTTY_RESOURCES_DIR", "/x")],
+                Terminal::Rex,
+            ),
+            (&[("TERM", "xterm-rex")], Terminal::Rex),
             (&[("TERM_PROGRAM", "iTerm.app")], Terminal::ITerm),
             (&[("WT_SESSION", "x")], Terminal::Windows),
             (&[("TERM", "xterm-256color")], Terminal::Other),

@@ -215,7 +215,7 @@ impl Drop for Server {
 }
 
 /// 128 random bits from std's per-process hash keys (seeded by the OS).
-fn new_token() -> String {
+pub(crate) fn new_token() -> String {
     use std::hash::{BuildHasher, Hasher};
     let part = || {
         let mut h = std::collections::hash_map::RandomState::new().build_hasher();

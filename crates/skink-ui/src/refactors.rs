@@ -257,7 +257,7 @@ impl App {
         }
     }
 
-    fn word_at_cursor(&self) -> String {
+    pub(crate) fn word_at_cursor(&self) -> String {
         let ed = &self.doc.editor;
         let w = |c: char| c.is_alphanumeric() || c == '_';
         let (mut s, mut e) = (ed.cursor_idx(), ed.cursor_idx());

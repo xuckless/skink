@@ -1601,6 +1601,11 @@ pub static APP_ACTIONS: &[AppAction] = &[
         about: "Close the active terminal tab",
         run: App::close_terminal,
     },
+    AppAction {
+        name: "TerminalPaste",
+        about: "Paste the clipboard into the active terminal",
+        run: App::terminal_paste,
+    },
     // ---- code intelligence ----
     AppAction {
         name: "Complete",

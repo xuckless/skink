@@ -55,6 +55,7 @@ pub mod pkgcli;
 mod pkgui;
 mod ports;
 mod preview;
+mod progstatus;
 mod projenv;
 mod projsearch;
 mod prompt;
@@ -62,6 +63,7 @@ mod refactor;
 mod refactors;
 pub mod remote;
 mod remote_session;
+mod resume;
 mod review;
 pub use remote_session::notify_main as remote_notify_main;
 mod jsontree;
@@ -221,6 +223,11 @@ struct TermPane {
     activity: bool,
     /// Whether its shell sends prompt marks, and how.
     integration: skink_term::Integration,
+    /// How the program inside said to resume it (OSC 7577), and the token
+    /// it signs that with.
+    resume: resume::Host,
+    /// What the programs inside say they are doing (OSC 7501).
+    status: Vec<skink_term::Status>,
 }
 
 impl TermPane {
@@ -303,6 +310,10 @@ pub struct App {
     task_problems: tasks::TaskProblems,
     /// Whether quitting saves a per-project session.
     session: session::SessionState,
+    /// What the outer terminal was told about resuming Skink (OSC 7577).
+    resume: resume::Outer,
+    /// What it was told Skink is doing (OSC 7501).
+    status: progstatus::Reporter,
     /// Bottom terminal and right agent panel (panes along the edges).
     docks: docks::Docks,
     /// Back / forward over jumps (Alt-U, Alt-Shift-U).
@@ -432,6 +443,8 @@ impl App {
             term_history: termtools::HistoryView::Closed,
             task_problems: tasks::TaskProblems::None,
             session: session::SessionState::Off,
+            resume: resume::Outer::Unsupported,
+            status: progstatus::Reporter::default(),
             docks: docks::Docks::default(),
             jumps: nav::JumpList::default(),
             toasts: Vec::new(),
@@ -982,6 +995,9 @@ impl App {
         let rows = self.areas.main.height.max(8);
         let cols = self.areas.main.width.max(20);
         let cwd = spec.cwd.clone().unwrap_or_else(|| self.project_root());
+        // A token of its own replaces the one Skink got (OSC 7577).
+        let resume = resume::Host::new();
+        let spec = spec.env(skink_core::RESUME_TOKEN_VAR, resume.token());
         let term = Term::spawn_with_wake(spec, rows, cols, SCROLLBACK, self.wake.clone())?;
         let screen = term.screen();
         self.tabs.push(Tab::Term(Box::new(TermPane {
@@ -995,6 +1011,8 @@ impl App {
             cwd,
             activity: false,
             integration,
+            resume,
+            status: Vec::new(),
         })));
         Ok(self.tabs.len() - 1)
     }
@@ -1060,6 +1078,7 @@ impl App {
             }
             if got {
                 changed = true;
+                pane.status = pane.term.program_status();
                 if i != active {
                     pane.activity = true;
                     // Keep the tab title (set by the program inside) fresh.
@@ -1076,6 +1095,7 @@ impl App {
         for (run, out, status) in finished {
             self.task_finished(&run, &out, status);
         }
+        self.poll_resume_reports();
         if changed {
             self.remote_output();
         }
@@ -1705,6 +1725,7 @@ impl App {
         self.poll_handoff();
         self.remote_tick();
         self.stop_idle_servers();
+        self.report_resume();
     }
 
     /// Language servers with no open files for 10 minutes are stopped (they
@@ -1738,6 +1759,7 @@ impl App {
         self.discard_backups();
         self.save_tree_state();
         self.save_session();
+        self.clear_resume();
     }
 
     /// Persistent undo: keep a closing document's steps (not in lean mode,
@@ -1830,7 +1852,8 @@ fn enhanced_keys_supported() -> bool {
         || program == "iterm.app"
         || std::env::var_os("KITTY_WINDOW_ID").is_some()
         || std::env::var_os("GHOSTTY_RESOURCES_DIR").is_some()
-        || std::env::var_os("WEZTERM_EXECUTABLE").is_some();
+        || std::env::var_os("WEZTERM_EXECUTABLE").is_some()
+        || doctor::this_terminal() == doctor::Terminal::Rex;
     known
         && std::env::var_os("SKINK_NO_KITTY_KEYS").is_none()
         && ratatui::crossterm::terminal::supports_keyboard_enhancement().unwrap_or(false)
@@ -1877,7 +1900,7 @@ pub fn run(mut app: App, exit_after_first_frame: bool) -> io::Result<Exit> {
     // Raw mode, the alternate screen and the panic hook; drawing goes
     // through `Screen`.
     drop(ratatui::init());
-    app.caps = screen::Caps::of(doctor::terminal(&|k| std::env::var(k).ok()));
+    app.caps = screen::Caps::of(doctor::this_terminal());
     app.caps.big = app.caps.big && !exit_after_first_frame && screen::text_sizing_works();
     let mut screen = screen::Screen::new(app.caps)?;
     let _ = execute!(
@@ -1966,13 +1989,22 @@ pub fn run(mut app: App, exit_after_first_frame: bool) -> io::Result<Exit> {
                     Msg::Input(ev) => app.handle_event(ev),
                     Msg::Wake => {}
                     Msg::Appearance(a) => app.set_appearance(a),
-                    Msg::InputClosed => app.quit = true,
+                    // The terminal is gone: nothing more to tell it, and
+                    // its resume record must stay.
+                    Msg::InputClosed => {
+                        app.resume = resume::Outer::Unsupported;
+                        app.quit = true;
+                    }
                     // Keep unsaved edits as crash backups (offered on the
                     // next open); an error skips `shutdown`, which would
                     // discard them.
                     #[cfg(unix)]
                     Msg::Signal(s) => {
                         app.write_backups();
+                        // The terminal closing or restarting (Rex resumes
+                        // Skink from it): keep the tabs.
+                        app.save_tree_state();
+                        app.save_session();
                         return Err(io::Error::other(format!(
                             "stopped by signal {s}; unsaved edits are kept for recovery"
                         )));
@@ -1984,6 +2016,9 @@ pub fn run(mut app: App, exit_after_first_frame: bool) -> io::Result<Exit> {
     })();
     if kitty {
         let _ = execute!(io::stdout(), PopKeyboardEnhancementFlags);
+    }
+    if app.caps.status {
+        let _ = io::Write::write_all(&mut io::stdout(), app.status.close().as_bytes());
     }
     let _ = execute!(
         io::stdout(),

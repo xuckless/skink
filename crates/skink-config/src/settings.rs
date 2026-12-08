@@ -102,6 +102,9 @@ pub const DEFAULT_SETTINGS: &str = r#"{
     // `skink` with no arguments inside a project reopens its last tabs,
     // splits, file tree and shells.
     "restoresession": true,
+    // Programs in terminal tabs that say how to resume (OSC 7577, e.g. an
+    // editor or AI agent) come back with the session; false: plain shells.
+    "resumeprograms": true,
     // After a crash or kill, unsaved edits come back by themselves as
     // unsaved tabs (false: ask for each file when it is opened).
     "restoreunsaved": true,
@@ -344,6 +347,9 @@ pub struct Settings {
     pub inlay_hints: bool,
     /// `skink` with no arguments in a project reopens the last session.
     pub restore_session: bool,
+    /// Terminal programs that reported a resume command (OSC 7577) come
+    /// back with the session.
+    pub resume_programs: bool,
     /// Unsaved edits left by a crash come back without asking.
     pub restore_unsaved: bool,
     pub autosave: AutoSave,
@@ -523,6 +529,7 @@ impl Default for Settings {
             autocomplete: true,
             inlay_hints: false,
             restore_session: true,
+            resume_programs: true,
             restore_unsaved: true,
             autosave: AutoSave::Off,
             rulers: Vec::new(),
@@ -747,6 +754,7 @@ impl Settings {
                 ("autocomplete", Value::Bool(b)) => s.autocomplete = *b,
                 ("inlayhints", Value::Bool(b)) => s.inlay_hints = *b,
                 ("restoresession", Value::Bool(b)) => s.restore_session = *b,
+                ("resumeprograms", Value::Bool(b)) => s.resume_programs = *b,
                 ("restoreunsaved", Value::Bool(b)) => s.restore_unsaved = *b,
                 ("autosave", Value::String(x)) => match x.as_str() {
                     "off" => s.autosave = AutoSave::Off,

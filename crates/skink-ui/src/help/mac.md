@@ -13,6 +13,6 @@ Dead keys (Option+E, I, N, U, \`) cannot be read back. Set your terminal to send
 | Terminal.app | Settings › Profiles › Keyboard › Use Option as Meta key |
 | Alacritty | `option_as_alt = "OnlyLeft"` |
 
-Skink also turns on the kitty keyboard protocol in Ghostty, Kitty and WezTerm.
+Skink also turns on the kitty keyboard protocol in Ghostty, Kitty, WezTerm and Rex (when the terminal confirms it).
 
 Keys that never need Alt: F1 palette, `:recent`, `:zoom`, `:dotfiles`, F5 / F9 / F10 debugging; Ctrl-Z is always undo. And every key has a [typed command](typed).

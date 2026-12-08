@@ -28,6 +28,8 @@ pub enum Spot {
     Tree,
     Tab,
     TermTab,
+    /// Inside a terminal whose program does not take the mouse.
+    Terminal,
     Gutter,
     /// The status line's branch, file format and language server.
     Branch,
@@ -52,6 +54,14 @@ pub enum When {
     Fold,
     /// The text belongs to a file on disk.
     OnDisk,
+    /// A language server has the file.
+    Server,
+    /// A language server has the file and the cursor is on a name.
+    Symbol,
+    /// The terminal's shell marks its prompts (OSC 133).
+    Prompts,
+    /// The terminal's program has finished.
+    Finished,
     Lf,
     CrLf,
     TreeFile,
@@ -80,16 +90,16 @@ pub static CONTEXT_MENUS: &[(&str, &[Entry])] = &[
             w(When::Selection, "Search the project for it", "FindInFiles"),
             w(When::Selection, "Sort lines", "SortLines"),
             SEP,
-            e("Go to definition", "GotoDefinition"),
-            e("Find references", "FindReferences"),
-            e("Show hover", "Hover"),
-            e("Rename symbol", "RenameSymbol"),
+            w(When::Symbol, "Go to definition", "GotoDefinition"),
+            w(When::Symbol, "Find references", "FindReferences"),
+            w(When::Symbol, "Show hover", "Hover"),
+            w(When::Symbol, "Rename symbol", "RenameSymbol"),
             e("Refactor this…", "RefactorThis"),
-            e("Code actions", "CodeActions"),
-            e("Format", "Format"),
+            w(When::Server, "Code actions", "CodeActions"),
+            w(When::Server, "Format", "Format"),
             SEP,
             e("AI prompt", "AiPrompt"),
-            e("Toggle breakpoint", "ToggleBreakpoint"),
+            w(When::OnDisk, "Toggle breakpoint", "ToggleBreakpoint"),
         ],
     ),
     (
@@ -155,18 +165,43 @@ pub static CONTEXT_MENUS: &[(&str, &[Entry])] = &[
             e("Close others", "CloseOthers"),
             e("Close to the right", "CloseRight"),
             SEP,
+            w(When::Finished, "Start it again", ":restart-term"),
             e("New terminal", "NewTerminal"),
+        ],
+    ),
+    (
+        "Terminal",
+        &[
+            e("Paste", "TerminalPaste"),
+            e("Search the history…", "TerminalHistory"),
+            w(When::Prompts, "Select the last output", "SelectLastOutput"),
+            w(When::Prompts, "Previous prompt", "PreviousPrompt"),
+            w(When::Prompts, "Next prompt", "NextPrompt"),
+            SEP,
+            w(When::Finished, "Start it again", ":restart-term"),
+            w(
+                When::Finished,
+                "Start it from scratch",
+                ":restart-term fresh",
+            ),
+            e("New terminal", "NewTerminal"),
+            e("Close", "CloseTerminal"),
         ],
     ),
     (
         "Gutter",
         &[
-            e("Toggle breakpoint", "ToggleBreakpoint"),
-            e(
+            w(When::OnDisk, "Toggle breakpoint", "ToggleBreakpoint"),
+            w(
+                When::OnDisk,
                 "Breakpoint with a condition…",
                 "command-edit:breakpoint if ",
             ),
-            e("Log message here…", "command-edit:breakpoint log "),
+            w(
+                When::OnDisk,
+                "Log message here…",
+                "command-edit:breakpoint log ",
+            ),
             SEP,
             w(When::Change, "Show change", "PeekHunk"),
             w(When::Change, "Stage change", "StageHunk"),
@@ -217,12 +252,12 @@ pub static CONTEXT_MENUS: &[(&str, &[Entry])] = &[
     (
         "Refactor",
         &[
-            e("Rename symbol", "RenameSymbol"),
+            w(When::Symbol, "Rename symbol", "RenameSymbol"),
             w(When::Selection, "Extract variable", ":extract var"),
             w(When::Selection, "Extract function", ":extract fn"),
-            e("From the language server…", ":refactorings"),
+            w(When::Server, "From the language server…", ":refactorings"),
             SEP,
-            e("Safe delete", ":safedelete"),
+            w(When::Symbol, "Safe delete", ":safedelete"),
             w(When::OnDisk, "Move file…", "command-edit:mv "),
             e("Structural search…", "command-edit:sgrep "),
             SEP,
@@ -291,6 +326,12 @@ impl App {
             When::Change => self.hunk_here().is_some(),
             When::Fold => self.doc.editor.fold_range_at(line).is_some(),
             When::OnDisk => self.doc.canon.is_some(),
+            When::Server => self.lsp_path().is_some(),
+            When::Symbol => self.lsp_path().is_some() && !self.word_at_cursor().is_empty(),
+            When::Prompts => self
+                .active_term()
+                .is_some_and(|p| !p.term.marks().is_empty()),
+            When::Finished => self.active_term().is_some_and(|p| p.exited()),
             When::Lf => eol == LineEnding::Lf,
             When::CrLf => eol == LineEnding::CrLf,
             When::TreeFile => self.tree_file().is_some(),
@@ -352,6 +393,17 @@ impl App {
         self.set_sidebar_view(SidebarView::Focused);
         if let Some(t) = self.tree_mut() {
             t.reveal(&p);
+        }
+    }
+
+    /// The clipboard into the active terminal (the menu's Paste: the editor's
+    /// own Paste would go to the document behind it).
+    pub(crate) fn terminal_paste(&mut self) {
+        let Some(text) = self.clip.get() else {
+            return self.toast(crate::nav::Level::Info, "The clipboard is empty");
+        };
+        if let Some(p) = self.active_term() {
+            let _ = p.term.paste(&text);
         }
     }
 

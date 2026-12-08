@@ -104,6 +104,7 @@ impl App {
         }
         if matches!(ev_kind, Kind::Input) {
             self.check_disk(false);
+            self.status_seen();
         }
         self.track_changes();
         if matches!(ev_kind, Kind::Input) {
@@ -233,6 +234,15 @@ impl App {
                 };
             }
             let _ = pane.term.send_key(spec);
+            // The user is back in this terminal: its finished work is seen.
+            if pane
+                .status
+                .iter()
+                .any(|s| matches!(s.state, skink_term::State::Done | skink_term::State::Error))
+            {
+                pane.term.status_seen();
+                pane.status = pane.term.program_status();
+            }
             return;
         }
         if self.git_peek_key(&spec) {
@@ -794,7 +804,7 @@ impl App {
             return;
         };
         // Programs that track the mouse get the event; otherwise the wheel
-        // scrolls the scrollback.
+        // scrolls the scrollback and a right press opens the menu.
         if !pane
             .term
             .send_mouse(skink_term::MouseEvent::new(kind, col, row))
@@ -803,6 +813,10 @@ impl App {
             match kind {
                 MouseKind::ScrollUp => pane.term.scroll_up(WHEEL_LINES),
                 MouseKind::ScrollDown => pane.term.scroll_down(WHEEL_LINES),
+                MouseKind::Down(skink_term::MouseButton::Right) => {
+                    let m = self.areas.main;
+                    self.open_context(Spot::Terminal, Position::new(m.x + col, m.y + row + 1));
+                }
                 _ => {}
             }
         }

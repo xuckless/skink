@@ -87,6 +87,7 @@ impl Client {
     pub fn spawn(p: &AdapterProcess, wake: Wake) -> io::Result<Client> {
         let mut cmd = Command::new(&p.program);
         cmd.args(&p.args)
+            .env_remove(skink_lsp::RESUME_TOKEN_VAR)
             .envs(p.env.iter().map(|(k, v)| (k, v)))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

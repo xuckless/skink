@@ -40,7 +40,7 @@ In the status line, click the file's path for the files beside it, or a definiti
 
 ## Sessions
 
-`skink` with no arguments inside a project (a folder with .git, Cargo.toml, package.json, go.mod, pyproject.toml or build.zig, or below one) reopens the files, cursors, splits, file tree and shells it had when you quit there. Opening a file or folder starts fresh and leaves the saved session alone. Turn it off with `"restoresession": false`.
+`skink` with no arguments inside a project (a folder with .git, Cargo.toml, package.json, go.mod, pyproject.toml or build.zig, or below one) reopens the files, cursors, splits, file tree and shells it had when you quit there. Opening a file or folder starts fresh and leaves the saved session alone. Turn it off with `"restoresession": false`. A session file that cannot be read is kept aside as `.json.bad` with a warning, not overwritten. Closing the terminal window (SIGHUP) or SIGTERM saves the session too.
 
 ## Views
 

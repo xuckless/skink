@@ -9,6 +9,8 @@ pub trait Callbacks {
     /// This callback is called when the terminal requests a visual bell
     /// (typically with `\eg`).
     fn visual_bell(&mut self, _: &mut crate::vt::Screen) {}
+    /// Skink: a full reset (RIS, `\ec`), after the screen was reset.
+    fn full_reset(&mut self, _: &mut crate::vt::Screen) {}
     /// This callback is called when the terminal requests a resize
     /// (typically with `\e[8;<rows>;<cols>t`).
     fn resize(&mut self, _: &mut crate::vt::Screen, _request: (u16, u16)) {}

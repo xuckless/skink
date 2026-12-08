@@ -101,6 +101,11 @@ pub static KEYS: &[Key] = &[
         about: "reopen a project's last tabs",
     },
     Key {
+        name: "resumeprograms",
+        kind: Kind::Bool,
+        about: "bring back terminal programs that say how to resume (OSC 7577)",
+    },
+    Key {
         name: "restoreunsaved",
         kind: Kind::Bool,
         about: "bring back unsaved edits after a crash without asking",
@@ -260,7 +265,7 @@ pub fn group_of(key: &str) -> &'static str {
         "terminal.shellintegration" | "projectenv" | "ssh.autoforward" | "remotes" => {
             "Terminal and remote"
         }
-        "restoresession" | "updates" => "Sessions and updates",
+        "restoresession" | "resumeprograms" | "updates" => "Sessions and updates",
         "ghosttext" => "AI",
         k if k.starts_with("ai.") => "AI",
         k if k.starts_with("lsp.") => "Language servers",

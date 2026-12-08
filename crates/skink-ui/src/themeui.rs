@@ -176,6 +176,7 @@ pub fn answers_background_query() -> bool {
     .any(|t| term.contains(t))
         || std::env::var_os("VTE_VERSION").is_some()
         || std::env::var_os("KONSOLE_VERSION").is_some()
+        || crate::doctor::this_terminal() == crate::doctor::Terminal::Rex
 }
 
 /// `COLORFGBG` ("15;0": light text on black), set by some terminals: free

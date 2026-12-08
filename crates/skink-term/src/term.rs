@@ -515,6 +515,24 @@ impl Term {
         lock(&self.shared.emu).take_clipboard()
     }
 
+    /// Drain OSC 7577 program resume reports (at most 4 queued, each body as
+    /// sent). Unchecked: the host verifies them against the token it gave.
+    pub fn take_resume_reports(&self) -> Vec<Vec<u8>> {
+        lock(&self.shared.emu).take_resume_reports()
+    }
+
+    /// What the programs inside report (OSC 7501), oldest update first.
+    /// Working and blocked records end with the process.
+    pub fn program_status(&self) -> Vec<crate::Status> {
+        let alive = self.is_alive();
+        lock(&self.shared.emu).status(alive)
+    }
+
+    /// The user is looking: finished and failed records have been seen.
+    pub fn status_seen(&self) {
+        lock(&self.shared.emu).status_seen();
+    }
+
     /// Copy the visible screen into a fresh [`Screen`].
     pub fn screen(&self) -> Screen {
         let mut s = empty_screen();

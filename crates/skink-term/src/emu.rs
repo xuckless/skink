@@ -11,7 +11,18 @@ pub(crate) struct Cb {
     pub clipboard: Vec<ClipboardRequest>,
     /// OSC 133 shell-integration marks, oldest first.
     pub marks: Vec<Mark>,
+    /// OSC 7501 program status records.
+    pub status: crate::status::Records,
+    /// OSC 7577 program resume reports, as sent (the host checks them).
+    pub resume: Vec<Vec<u8>>,
+    /// Answers owed to the program (the OSC 7501 query).
+    pub replies: Vec<u8>,
 }
+
+/// Resume reports kept until the host reads them, and the longest one
+/// taken (the spec's floor is 2048 bytes for the whole sequence).
+const MAX_RESUME_QUEUE: usize = 4;
+const MAX_RESUME_BYTES: usize = 8192;
 
 /// What an OSC 133 (FinalTerm / iTerm2 / VS Code shell integration) mark says.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -85,7 +96,26 @@ impl crate::vt::Callbacks for Cb {
         self.title = String::from_utf8_lossy(title).into_owned();
     }
 
+    fn full_reset(&mut self, _: &mut crate::vt::Screen) {
+        self.status.reset();
+    }
+
     fn unhandled_osc(&mut self, screen: &mut crate::vt::Screen, params: &[&[u8]]) {
+        match params {
+            [b"7501", body] => {
+                if self.status.report(body) == crate::status::Report::Query {
+                    self.replies.extend_from_slice(crate::status::QUERY_REPLY);
+                }
+                return;
+            }
+            [b"7577", body] => {
+                if body.len() <= MAX_RESUME_BYTES && self.resume.len() < MAX_RESUME_QUEUE {
+                    self.resume.push(body.to_vec());
+                }
+                return;
+            }
+            _ => {}
+        }
         let [b"133", what, rest @ ..] = params else {
             return;
         };
@@ -100,6 +130,9 @@ impl crate::vt::Callbacks for Cb {
             ),
             _ => return,
         };
+        if kind == MarkKind::Prompt {
+            self.status.settle();
+        }
         let g = screen.main_grid();
         let row = g.abs_row(g.pos().row);
         if self.marks.len() == MAX_MARKS {
@@ -161,6 +194,11 @@ impl Emu {
     /// Feed pty output. Any terminal-query answers the app is waiting for are
     /// appended to `replies` (to be written back to the pty).
     pub fn feed(&mut self, bytes: &[u8], replies: &mut Vec<u8>) {
+        self.feed_inner(bytes, replies);
+        replies.append(&mut self.parser.callbacks_mut().replies);
+    }
+
+    fn feed_inner(&mut self, bytes: &[u8], replies: &mut Vec<u8>) {
         self.scratch.clear();
         self.sniffer.feed(bytes, &mut self.scratch);
         if self.scratch.is_empty() {
@@ -208,6 +246,18 @@ impl Emu {
 
     pub fn take_clipboard(&mut self) -> Vec<ClipboardRequest> {
         std::mem::take(&mut self.parser.callbacks_mut().clipboard)
+    }
+
+    pub fn take_resume_reports(&mut self) -> Vec<Vec<u8>> {
+        std::mem::take(&mut self.parser.callbacks_mut().resume)
+    }
+
+    pub fn status(&self, alive: bool) -> Vec<crate::Status> {
+        self.parser.callbacks().status.all(alive)
+    }
+
+    pub fn status_seen(&mut self) {
+        self.parser.callbacks_mut().status.seen();
     }
 
     pub fn app_cursor(&self) -> bool {
@@ -392,6 +442,26 @@ mod tests {
         let mut s = empty_screen();
         e.snapshot_into(&mut s);
         s
+    }
+
+    #[test]
+    fn program_status_and_resume_reports() {
+        let mut e = Emu::new(3, 20, 0);
+        // The query is answered (BEL or ST), the report is not echoed.
+        assert_eq!(feed(&mut e, "\x1b]7501;?\x07"), crate::status::QUERY_REPLY);
+        assert!(feed(&mut e, "\x1b]7501;state=working:app=cargo\x1b\\").is_empty());
+        assert_eq!(e.status(true)[0].app.as_deref(), Some("cargo"));
+        // The next prompt ends it; a full reset drops everything.
+        feed(&mut e, "\x1b]133;A\x07");
+        assert!(e.status(true).is_empty());
+        feed(&mut e, "\x1b]7501;state=done\x07\x1bc");
+        assert!(e.status(true).is_empty());
+        assert_eq!(snap(&mut e).row_text(0), "");
+        feed(&mut e, "\x1b]7577;pid=1:time=2:clear=1:mac=00\x07");
+        assert_eq!(
+            e.take_resume_reports(),
+            [b"pid=1:time=2:clear=1:mac=00".to_vec()]
+        );
     }
 
     #[test]

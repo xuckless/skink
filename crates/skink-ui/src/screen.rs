@@ -32,6 +32,9 @@ pub struct Caps {
     pub progress: bool,
     pub cursor_shape: bool,
     pub sync: bool,
+    /// The program status protocol (OSC 7501): what Skink is doing, for
+    /// the terminal's tabs and session list.
+    pub status: bool,
     /// Kitty text sizing (OSC 66), once the terminal has shown it works.
     pub big: bool,
     pub graphics: Graphics,
@@ -45,12 +48,13 @@ impl Caps {
         Caps {
             curly: !matches!(t, T::Console | T::Other | T::Apple),
             links: modern,
-            progress: matches!(t, T::Ghostty | T::WezTerm | T::Windows),
+            progress: matches!(t, T::Ghostty | T::Rex | T::WezTerm | T::Windows),
             cursor_shape: modern,
             sync: modern,
+            status: t == T::Rex,
             big: t == T::Kitty,
             graphics: match t {
-                T::Kitty | T::Ghostty => Graphics::Kitty,
+                T::Kitty | T::Ghostty | T::Rex => Graphics::Kitty,
                 T::WezTerm | T::ITerm => Graphics::ITerm,
                 T::Foot | T::Windows | T::Konsole => Graphics::Sixel,
                 T::Console => Graphics::Off,
@@ -811,6 +815,9 @@ impl Screen {
                 Progress::Busy => write!(out, "\x1b]9;4;3\x1b\\")?,
                 Progress::Percent(n) => write!(out, "\x1b]9;4;1;{n}\x1b\\")?,
             }
+        }
+        if caps.status {
+            write!(out, "{}", app.status_reports())?;
         }
         if caps.sync {
             write!(out, "\x1b[?2026l")?;
