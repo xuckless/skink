@@ -968,6 +968,45 @@ fn child_server_entry() {
     let mut w = io::stdout().lock();
     // libtest leaves `test ... ` unterminated on this line; end it so our header starts a fresh line.
     io::Write::write_all(&mut w, b"\n").unwrap();
+    // Vue's server and a TypeScript server: the first asks the second
+    // through the editor (tsserver/request), the second answers
+    // typescript.tsserverRequest; the answer comes back as a diagnostic.
+    let role = std::env::var("SKINK_FAKE_LSP_ROLE").unwrap_or_default();
+    if role == "vue" {
+        serve(&mut r, &mut w, &json!({}), &log, &mut |c, m| {
+            match method(m) {
+                "textDocument/didOpen" => {
+                    let uri = m["params"]["textDocument"]["uri"].as_str().unwrap();
+                    c.notify(
+                        "tsserver/request",
+                        json!([7, "_vue:projectInfo", {"file": uri}]),
+                    );
+                }
+                "tsserver/response" => {
+                    let [id, body] = [&m["params"][0], &m["params"][1]];
+                    c.notify(
+                        "textDocument/publishDiagnostics",
+                        json!({"uri": body["file"], "diagnostics": [{"range": rng(0, 0, 0, 1), "message": format!("{id} {}", body["answer"])}]}),
+                    );
+                }
+                _ => {}
+            }
+            Flow::Continue
+        });
+        return;
+    }
+    if role == "tsserver" {
+        let caps = json!({"executeCommandProvider": {"commands": ["typescript.tsserverRequest"]}});
+        serve(&mut r, &mut w, &caps, &log, &mut |c, m| {
+            if method(m) == "workspace/executeCommand" {
+                let a = &m["params"]["arguments"];
+                let file = a[1]["file"].clone();
+                c.reply(&m["id"], json!({"body": {"file": file, "answer": a[0]}}));
+            }
+            Flow::Continue
+        });
+        return;
+    }
     // A second server for the same files (ruff next to pyright, Tailwind
     // beside HTML): its own hover, diagnostics, completions, folding and a
     // command.
@@ -1370,6 +1409,43 @@ fn two_servers_for_one_language_share_documents_and_merge_answers() {
             .iter()
             .all(|c| !c.is_open(&path))
     );
+    drop(lsp);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_server_asks_a_typescript_server_through_the_editor() {
+    let dir = std::env::temp_dir().join(format!("skink-lsp-bridge-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("App.fk");
+    let role = |r: &str| {
+        let mut s = child_spec();
+        s.env.push(("SKINK_FAKE_LSP_ROLE".into(), r.into()));
+        s
+    };
+    let mut reg = ServerRegistry::new(&dir);
+    let mut lang = fake_language();
+    lang.servers = vec![role("vue")];
+    lang.also = vec![vec![role("tsserver")]];
+    reg.register(lang);
+    let lsp = LocalLsp::with_registry(reg);
+    // The TypeScript server must be up before the question comes.
+    lsp.registry().ensure_started(&path).unwrap();
+    let _ = lsp.registry().clients_for(&path);
+    lsp.did_open(&path, "<template/>").unwrap();
+    let end = Instant::now() + T;
+    let msgs = loop {
+        let m: Vec<String> = lsp
+            .diagnostics(&path)
+            .into_iter()
+            .map(|d| d.message)
+            .collect();
+        if !m.is_empty() || Instant::now() > end {
+            break m;
+        }
+        thread::sleep(Duration::from_millis(5));
+    };
+    assert_eq!(msgs, ["7 \"_vue:projectInfo\""]);
     drop(lsp);
     let _ = std::fs::remove_dir_all(&dir);
 }

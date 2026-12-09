@@ -410,7 +410,10 @@ impl LspProvider for LocalLsp {
     /// knows nothing and Tailwind (beside it) knows the class.
     fn hover(&self, path: &Path, pos: Position) -> Result<Option<Hover>> {
         let all = self.query_each(path, "hoverProvider", |c| c.hover(path, pos))?;
-        let mut all = all.into_iter().flatten().filter(|h| !h.text.trim().is_empty());
+        let mut all = all
+            .into_iter()
+            .flatten()
+            .filter(|h| !h.text.trim().is_empty());
         let Some(mut first) = all.next() else {
             return Ok(None);
         };

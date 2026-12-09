@@ -152,6 +152,9 @@ enum Via {
     Pull,
 }
 
+/// Receives a server's `tsserver/request` parameters.
+pub(crate) type Bridge = Box<dyn Fn(Value) + Send + Sync>;
+
 /// After the last change, how long pulls wait for more.
 const PULL_QUIET: Duration = Duration::from_millis(200);
 /// A pull the server cancelled ("content modified") is asked again this
@@ -176,6 +179,9 @@ struct Shared {
     diagnostics: Mutex<HashMap<String, Found>>,
     /// Documents to pull diagnostics for (only for servers that pull).
     pulls: OnceLock<Sender<String>>,
+    /// Where `tsserver/request` goes (Vue's server asks a TypeScript
+    /// server through the editor); set by the registry.
+    bridge: OnceLock<Bridge>,
     caps: OnceLock<Caps>,
     sink: EventSink,
     settings: Option<Value>,
@@ -567,6 +573,7 @@ impl LspClient {
             docs: Mutex::new(HashMap::new()),
             diagnostics: Mutex::new(HashMap::new()),
             pulls: OnceLock::new(),
+            bridge: OnceLock::new(),
             caps: OnceLock::new(),
             sink,
             settings: spec.settings.as_ref().map(|v| with_root(v, root_uri)),
@@ -713,6 +720,11 @@ impl LspClient {
     // ---- raw access -------------------------------------------------------
 
     /// Send any request; the result is the raw JSON `result`.
+    /// Where this server's `tsserver/request` notifications go (once).
+    pub(crate) fn set_bridge(&self, b: Bridge) {
+        let _ = self.sh.bridge.set(b);
+    }
+
     pub fn request_raw(&self, method: &str, params: Value) -> Result<Pending<Value>> {
         self.request_with(method, params, |v, _| Ok(v))
     }
@@ -1471,12 +1483,28 @@ fn handle_request(sh: &Arc<Shared>, method: &str, id: Value, params: Value) {
 /// `settings["a"]["b"]` for section `"a.b"`; whole object for no section.
 /// `value` with `${root}` in its strings replaced by the project folder
 /// (a package's options can name files inside it: `typescript.tsdk`).
+/// `${root}` is the project folder; `${package:CMD}` the folder of the npm
+/// package that installed the command CMD (where its own dependencies are,
+/// such as the TypeScript plugin `@vue/language-server` brings).
 fn with_root(value: &Value, root_uri: &str) -> Value {
     let root = crate::uri::uri_to_path(root_uri)
         .map(|p| p.display().to_string())
         .unwrap_or_default();
     match value {
-        Value::String(s) => Value::String(s.replace("${root}", &root)),
+        Value::String(s) => {
+            let mut s = s.replace("${root}", &root);
+            while let Some(i) = s.find("${package:") {
+                let Some(len) = s[i..].find('}') else {
+                    break;
+                };
+                let cmd = &s[i + "${package:".len()..i + len];
+                let dir = crate::registry::npm_package_of(cmd)
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_default();
+                s.replace_range(i..=i + len, &dir);
+            }
+            Value::String(s)
+        }
         Value::Array(a) => Value::Array(a.iter().map(|v| with_root(v, root_uri)).collect()),
         Value::Object(o) => Value::Object(
             o.iter()
@@ -1515,6 +1543,11 @@ fn level_from(t: Option<&Value>) -> LogLevel {
 
 fn handle_notification(sh: &Arc<Shared>, method: &str, params: Value) {
     match method {
+        "tsserver/request" => {
+            if let Some(b) = sh.bridge.get() {
+                b(params);
+            }
+        }
         "textDocument/publishDiagnostics" => {
             match sh.with_resolver(|r| wire::publish_diagnostics(r, params)) {
                 Ok(p) => sh.found(p, Via::Push),

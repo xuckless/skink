@@ -8,8 +8,11 @@
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
-    sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, mpsc::Receiver},
+    sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak, mpsc::Receiver},
+    thread,
 };
+
+use serde_json::{Value, json};
 
 use crate::{
     client::{EventSink, LspClient, ServerSpec},
@@ -352,6 +355,31 @@ pub fn find_in_path(program: &str) -> Option<PathBuf> {
     )
 }
 
+/// The npm package folder of a command on PATH: the nearest folder with a
+/// package.json above the script its link (or, on Windows, its `.cmd`
+/// shim) points at.
+pub fn npm_package_of(command: &str) -> Option<PathBuf> {
+    let found = find_in_path(command)?;
+    let script = match found
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("cmd"))
+    {
+        // `"%dp0%\node_modules\@vue\language-server\bin\x.js" %*`
+        true => {
+            let shim = std::fs::read_to_string(&found).ok()?;
+            let at = shim.find("node_modules")?;
+            let end = shim[at..].find('"')? + at;
+            found.parent()?.join(shim[at..end].replace('\\', "/"))
+        }
+        false => std::fs::canonicalize(&found).ok()?,
+    };
+    script
+        .ancestors()
+        .skip(1)
+        .find(|d| d.join("package.json").is_file())
+        .map(Path::to_path_buf)
+}
+
 /// Locate a server's program on the PATH it runs with (its own `PATH`
 /// variable when set: a project's virtualenv, package tools), else Skink's.
 pub fn find_server(spec: &ServerSpec) -> Option<PathBuf> {
@@ -500,6 +528,62 @@ pub struct ServerRegistry {
     roots: Mutex<HashMap<Key, PathBuf>>,
     sink: EventSink,
     events: Mutex<Receiver<LspEvent>>,
+    /// Running servers that run tsserver requests for others
+    /// (`typescript.tsserverRequest`): Vue's server goes through them.
+    tsservers: Arc<Mutex<Vec<Weak<LspClient>>>>,
+}
+
+/// The command a TypeScript server runs another server's tsserver request
+/// with (typescript-language-server, vtsls).
+const TSSERVER_REQUEST: &str = "typescript.tsserverRequest";
+
+/// Answer `tsserver/request [id, command, args]` from `asker` with the
+/// TypeScript server of the same project (or any), as `tsserver/response
+/// [id, body]`. Runs on its own thread: the answer can take a while.
+fn bridge(
+    asker: Weak<LspClient>,
+    tsservers: Arc<Mutex<Vec<Weak<LspClient>>>>,
+) -> crate::client::Bridge {
+    Box::new(move |params: Value| {
+        // Older Vue servers wrap the triple in one more array.
+        let triple = match params.get(0) {
+            Some(Value::Array(inner)) => Value::Array(inner.clone()),
+            _ => params,
+        };
+        let (asker, tsservers) = (asker.clone(), tsservers.clone());
+        let _ = thread::Builder::new()
+            .name("lsp-tsserver-bridge".into())
+            .spawn(move || {
+                let Some(me) = asker.upgrade() else {
+                    return;
+                };
+                let id = triple[0].clone();
+                let running: Vec<Arc<LspClient>> = lock(&tsservers)
+                    .iter()
+                    .filter_map(Weak::upgrade)
+                    .filter(|c| c.is_alive())
+                    .collect();
+                let target = running
+                    .iter()
+                    .find(|c| c.root_uri() == me.root_uri())
+                    .or(running.first());
+                let body = target
+                    .and_then(|ts| {
+                        let args =
+                            json!([triple[1], triple[2], {"isAsync": true, "lowPriority": true}]);
+                        ts.request_raw(
+                            "workspace/executeCommand",
+                            json!({"command": TSSERVER_REQUEST, "arguments": args}),
+                        )
+                        .ok()?
+                        .wait(ts.timeout())
+                        .ok()
+                    })
+                    .map(|r| r.get("body").cloned().unwrap_or(r))
+                    .unwrap_or(Value::Null);
+                let _ = me.notify_raw("tsserver/response", json!([id, body]));
+            });
+    })
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -525,6 +609,7 @@ impl ServerRegistry {
             roots: Mutex::new(HashMap::new()),
             sink,
             events: Mutex::new(rx),
+            tsservers: Arc::default(),
         }
     }
 
@@ -744,7 +829,9 @@ impl ServerRegistry {
             None => Err(LspError::NotInstalled(Self::not_installed(candidates))),
             Some(mut spec) => {
                 spec.cwd.get_or_insert_with(|| root.clone());
-                LspClient::spawn_with(spec, &path_to_uri(&root), self.sink.clone()).map(Arc::new)
+                LspClient::spawn_with(spec, &path_to_uri(&root), self.sink.clone())
+                    .map(Arc::new)
+                    .inspect(|c| self.join_bridge(c))
             }
         };
         *lock(&cell.slot) = match &result {
@@ -752,6 +839,22 @@ impl ServerRegistry {
             Err(e) => Slot::Failed(e.clone()),
         };
         result
+    }
+
+    /// Every server may ask a TypeScript server through Skink; those that
+    /// can answer are remembered.
+    fn join_bridge(&self, c: &Arc<LspClient>) {
+        c.set_bridge(bridge(Arc::downgrade(c), self.tsservers.clone()));
+        let answers = c
+            .capabilities()
+            .pointer("/executeCommandProvider/commands")
+            .and_then(Value::as_array)
+            .is_some_and(|cmds| cmds.iter().any(|v| v == TSSERVER_REQUEST));
+        if answers {
+            let mut ts = lock(&self.tsservers);
+            ts.retain(|w| w.strong_count() > 0);
+            ts.push(Arc::downgrade(c));
+        }
     }
 
     /// Start (if needed) the server responsible for `path`.
