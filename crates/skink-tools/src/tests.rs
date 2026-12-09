@@ -86,10 +86,33 @@ fn outline_show_find_and_replace_need_no_server() {
         json!({"target": "src/lib.rs#bump", "text": new}),
     )
     .unwrap();
-    assert!(done.contains("changed 1 files: src/lib.rs"), "{done}");
+    assert!(done.contains("changed 1 file: src/lib.rs"), "{done}");
     assert_eq!(
         std::fs::read_to_string(d.join("src/lib.rs")).unwrap(),
         LIB.replace("+= 1", "+= 2")
+    );
+    // Edit exact text: it must be there, once, unless --all.
+    let edit = |old: &str, all: bool| {
+        run(
+            &w,
+            "edit",
+            json!({"path": "src/lib.rs", "old": old, "new": "count", "all": all}),
+        )
+    };
+    let e = edit("nope", false).unwrap_err();
+    assert!(e.contains("not in the file"), "{e}");
+    let e = edit("n:", false).unwrap_err();
+    assert!(e.contains("2 times"), "{e}");
+    assert!(
+        edit("    n: u32", false)
+            .unwrap()
+            .contains("changed 1 file")
+    );
+    assert!(edit("self.n", true).unwrap().contains("changed 1 file"));
+    let now = std::fs::read_to_string(d.join("src/lib.rs")).unwrap();
+    assert!(
+        now.contains("count,\n}") && now.matches("count += 2").count() == 1,
+        "{now}"
     );
     let _ = std::fs::remove_dir_all(&d);
 }

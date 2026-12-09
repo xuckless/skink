@@ -664,6 +664,33 @@ impl Workspace {
                 let after = text::apply(&s.text, vec![(a, b, new)]);
                 self.write(vec![(s.path.clone(), s.text.clone(), after)], *dry_run)
             }
+            Op::Edit {
+                path,
+                old,
+                new,
+                all,
+                dry_run,
+            } => {
+                let p = self.path(path);
+                let before = self.text(&p)?;
+                let shown = self.show_path(&p);
+                let found = match old.is_empty() {
+                    true => 0,
+                    false => before.matches(old.as_str()).count(),
+                };
+                match (found, *all) {
+                    (0, _) => Err(format!(
+                        "{shown}: the old text is not in the file (it must match exactly, whitespace included)"
+                    )),
+                    (1, _) | (_, true) => {
+                        let after = before.replace(old.as_str(), new);
+                        self.write(vec![(p, before, after)], *dry_run)
+                    }
+                    (n, false) => Err(format!(
+                        "{shown}: the old text is there {n} times: give more of the text around it, or --all"
+                    )),
+                }
+            }
             Op::Search {
                 pattern,
                 paths,
@@ -1079,7 +1106,11 @@ impl Workspace {
                 self.resync(p, b);
             }
         }
-        let mut out = format!("changed {} files: {}\n", names.len(), names.join(", "));
+        let files = match names.len() {
+            1 => "1 file".to_owned(),
+            n => format!("{n} files"),
+        };
+        let mut out = format!("changed {files}: {}\n", names.join(", "));
         let mut new_problems = Vec::new();
         if !checked.is_empty() {
             let after = self.settle(&checked, &before, Duration::from_secs(4));
@@ -1106,6 +1137,7 @@ impl Workspace {
             }
             match added {
                 0 => out.push_str("no new problems"),
+                1 => out.push_str(&format!("1 new problem:\n{}", new_problems.join("\n"))),
                 n => out.push_str(&format!("{n} new problems:\n{}", new_problems.join("\n"))),
             }
             if fixed > 0 {

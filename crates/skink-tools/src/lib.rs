@@ -67,6 +67,15 @@ pub enum Op {
         #[serde(default)]
         dry_run: bool,
     },
+    Edit {
+        path: String,
+        old: String,
+        new: String,
+        #[serde(default)]
+        all: bool,
+        #[serde(default)]
+        dry_run: bool,
+    },
     Search {
         pattern: String,
         #[serde(default)]
@@ -110,6 +119,7 @@ impl Op {
         match self {
             Op::Rename { dry_run, .. }
             | Op::Replace { dry_run, .. }
+            | Op::Edit { dry_run, .. }
             | Op::Rewrite { dry_run, .. }
             | Op::Format { dry_run, .. } => !dry_run,
             _ => false,
@@ -282,6 +292,28 @@ pub const TOOLS: &[Tool] = &[
         needs: Needs::Files,
     },
     Tool {
+        name: "edit",
+        about: "Replace exact text in a file: once (it must be unique there) or --all. Answers with new problems, so an edit and a compiler check are one step.",
+        params: &[
+            pos("path", Kind::Text, "the file"),
+            Param {
+                name: "old",
+                kind: Kind::Text,
+                place: Place::Named,
+                required: true,
+                about: "the text to replace, exactly as in the file",
+            },
+            opt(
+                "new",
+                Kind::Text,
+                "what replaces it (command line: read from stdin when left out)",
+            ),
+            opt("all", Kind::Flag, "replace every occurrence"),
+            DRY,
+        ],
+        needs: Needs::Files,
+    },
+    Tool {
         name: "search",
         about: "Find code by syntax: `$X` matches one node, `$$$X` any number (ast-grep patterns), e.g. 'println!($$$A)'.",
         params: &[
@@ -436,14 +468,28 @@ pub fn parse_args(
         if m.contains_key(p.name) || p.kind == Kind::Flag || p.kind == Kind::List {
             continue;
         }
-        if p.name == "text" {
-            if let Some(text) = stdin.take().and_then(|f| f()) {
-                m.insert("text".into(), Value::String(text));
+        // New source may come on stdin: quoting code on a command line is
+        // where shell scripts go wrong.
+        if p.name == "text" || p.name == "new" {
+            if let Some(mut text) = stdin.take().and_then(|f| f()) {
+                // `echo` and here-documents end with a line break the old
+                // text may not have.
+                let old_ends = m
+                    .get("old")
+                    .and_then(Value::as_str)
+                    .is_some_and(|o| o.ends_with('\n'));
+                if p.name == "new" && !old_ends && text.ends_with('\n') {
+                    text.pop();
+                    if text.ends_with('\r') {
+                        text.pop();
+                    }
+                }
+                m.insert(p.name.into(), Value::String(text));
                 continue;
             }
             return Err(format!(
-                "{}: give the new source on stdin or with --text",
-                t.name
+                "{}: give the new text on stdin or with --{}",
+                t.name, p.name
             ));
         }
         if p.required {

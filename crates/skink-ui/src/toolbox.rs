@@ -472,7 +472,7 @@ mod tests {
         let ToolAnswer::Done { text, .. } = ask_editor(&mut a, call("rewrite", rw.clone())) else {
             panic!()
         };
-        assert!(text.contains("changed 1 files: a.rs"), "{text}");
+        assert!(text.contains("changed 1 file: a.rs"), "{text}");
         assert!(
             a.doc.editor.buffer.text().contains("    renewed();"),
             "reloaded"

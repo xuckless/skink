@@ -13,13 +13,15 @@ skink code find Parser                     # where things are defined (no server
 skink code refs 'src/lib.rs#Parser::next'  # every use (language server)
 skink code rename 'src/lib.rs#next' advance
 skink code replace 'src/lib.rs#next' < new_next.rs
+skink code edit src/lib.rs --old 'n += 1' --new 'n += 2'
 skink code search 'unwrap_or(Vec::new())' src --lang rust
 skink code rewrite 'unwrap_or(Vec::new())' 'unwrap_or_default()' src
 skink code diagnostics src/lib.rs
 ```
 
 `skink code --help` lists every tool. `--json` prints the data behind each
-answer. Edits take `--dry-run` and then print the diff without writing.
+answer. Edits take `--dry-run` and then print the diff without writing. New source
+for `replace` and `edit` can come on stdin instead of a quoted argument.
 
 ## Targets
 
@@ -42,6 +44,7 @@ Lines and columns are 1-based, columns count characters.
 | `grep -rn name` | `find` (definitions), `refs` (uses) | no hits in comments, strings or other symbols with the same name |
 | `sed -i s/old/new/g` for a rename | `rename` | the language server decides what is the same symbol, across files |
 | editing a function by line numbers | `replace PATH#Name` | the definition is found again by name, so earlier edits do not shift it |
+| a str_replace edit, then a build to see if it broke | `edit PATH --old … --new …` | one step: the text must be there exactly once (or `--all`), and the answer lists the problems it added or fixed |
 | regex rewrites of code | `search` / `rewrite` | patterns match syntax (`$X` one node, `$$$X` any number), not text |
 | a compiler run after each edit | the answer to the edit | rename, replace, rewrite and format wait for the servers and report new and fixed problems |
 

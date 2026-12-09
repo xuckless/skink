@@ -4013,7 +4013,11 @@ fn a_projects_virtualenv_reaches_terminals_and_env_shows_it() {
     a.open_path(&d.join("a.py"));
     a.load_project_env();
     let s = screen(&mut a, 100, 10);
-    assert!(s[9].contains("venv "), "the status line says so: {:?}", s[9]);
+    assert!(
+        s[9].contains("venv "),
+        "the status line says so: {:?}",
+        s[9]
+    );
     assert!(
         a.child_env()
             .iter()
