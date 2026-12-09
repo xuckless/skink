@@ -31,6 +31,7 @@ mod highlighter;
 mod hl;
 mod items;
 mod lang;
+mod outline;
 mod structural;
 
 #[cfg(feature = "wasm")]
@@ -44,6 +45,7 @@ pub use highlighter::{
 pub use hl::Hl;
 pub use items::{enclosing_item, extract_variable};
 pub use lang::{Lang, language_for_path};
+pub use outline::{Symbol, outline};
 pub use structural::{StructMatch, structural_find, structural_replace};
 
 /// A highlighted stretch of one line, in **char columns**: `start..end`

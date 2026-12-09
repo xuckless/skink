@@ -755,40 +755,8 @@ impl Highlighter {
 
 /// `fn name` for definition-like nodes, by node kind across grammars.
 fn scope_label(node: Node<'_>, text: &str) -> Option<String> {
-    let kind = node.kind();
-    let word = match kind {
-        "function_item"
-        | "function_declaration"
-        | "function_definition"
-        | "method_declaration"
-        | "method_definition"
-        | "func_literal"
-        | "function_signature_item" => "fn",
-        "impl_item" => "impl",
-        "struct_item" | "struct_specifier" => "struct",
-        "enum_item" => "enum",
-        "trait_item" => "trait",
-        "mod_item" | "module" => "mod",
-        "class_declaration" | "class_definition" | "class" => "class",
-        "interface_declaration" => "interface",
-        "type_declaration" | "type_item" => "type",
-        "test_declaration" => "test",
-        _ => return None,
-    };
-    let field = |f: &str| {
-        node.child_by_field_name(f)
-            .and_then(|n| text.get(n.byte_range()))
-    };
-    let name = field("name").or_else(|| field("type")).or_else(|| {
-        // Zig `test "name"`, Go `type X ...` (name inside a type_spec).
-        let mut cur = node.walk();
-        let c = node
-            .named_children(&mut cur)
-            .find(|c| matches!(c.kind(), "type_spec" | "string" | "identifier"))?;
-        let n = c.child_by_field_name("name").unwrap_or(c);
-        text.get(n.byte_range())
-    })?;
-    let name: String = name.chars().take(40).collect();
+    let (word, name) = crate::outline::definition(node, text)?;
+    let name: String = text[name.byte_range()].chars().take(40).collect();
     Some(format!("{word} {}", name.replace('\n', " ")))
 }
 

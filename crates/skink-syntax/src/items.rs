@@ -31,8 +31,17 @@ pub fn enclosing_item(lang: Lang, src: &str, byte: usize) -> Option<(usize, usiz
     while !is_item(n.kind()) {
         n = n.parent()?;
     }
+    Some(item_span(n, src))
+}
+
+/// The bytes of definition `n` with the doc comments / attributes /
+/// decorators right above it, widened to whole lines.
+pub(crate) fn item_span(mut n: Node<'_>, src: &str) -> (usize, usize) {
     // A decorated Python definition: take the decorators with it.
-    if let Some(p) = n.parent().filter(|p| p.kind() == "decorated_definition") {
+    if let Some(p) = n
+        .parent()
+        .filter(|p| p.kind() == "decorated_definition" || p.kind() == "export_statement")
+    {
         n = p;
     }
     let mut start = n.start_byte();
@@ -68,7 +77,7 @@ pub fn enclosing_item(lang: Lang, src: &str, byte: usize) -> Option<(usize, usiz
             end += nl2 + 1;
         }
     }
-    Some((start, end))
+    (start, end)
 }
 
 /// Kinds whose children are statements.
