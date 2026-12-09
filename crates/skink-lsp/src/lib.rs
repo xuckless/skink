@@ -318,8 +318,20 @@ impl LocalLsp {
         capability: &str,
         f: impl Fn(&LspClient) -> Result<Pending<Vec<T>>>,
     ) -> Result<Vec<T>> {
+        let each = self.query_each(path, capability, f)?;
+        Ok(each.into_iter().flatten().collect())
+    }
+
+    /// Every answer, in server order (a language's own servers first, then
+    /// those beside it, as Tailwind is).
+    fn query_each<T>(
+        &self,
+        path: &Path,
+        capability: &str,
+        f: impl Fn(&LspClient) -> Result<Pending<T>>,
+    ) -> Result<Vec<T>> {
         if self.registry.server_count(path) <= 1 {
-            return self.query(path, capability, f);
+            return self.query(path, capability, f).map(|v| vec![v]);
         }
         let clients: Vec<_> = self
             .registry
@@ -329,7 +341,7 @@ impl LocalLsp {
             .filter(|c| c.supports(capability))
             .collect();
         if clients.is_empty() {
-            return self.query(path, capability, f);
+            return self.query(path, capability, f).map(|v| vec![v]);
         }
         // Send all first, then wait: the servers work in parallel.
         let pending: Vec<_> = clients.iter().map(|c| (c, f(c))).collect();
@@ -337,7 +349,7 @@ impl LocalLsp {
         let mut err = None;
         for (c, p) in pending {
             match p.and_then(|p| p.wait(c.timeout())) {
-                Ok(v) => out.extend(v),
+                Ok(v) => out.push(v),
                 Err(e) => err = Some(e),
             }
         }
@@ -394,8 +406,19 @@ impl LspProvider for LocalLsp {
         self.on_running(path, |c| c.did_close(path))
     }
 
+    /// Every server's hover, joined: inside `class="..."` the HTML server
+    /// knows nothing and Tailwind (beside it) knows the class.
     fn hover(&self, path: &Path, pos: Position) -> Result<Option<Hover>> {
-        self.query(path, "hoverProvider", |c| c.hover(path, pos))
+        let all = self.query_each(path, "hoverProvider", |c| c.hover(path, pos))?;
+        let mut all = all.into_iter().flatten().filter(|h| !h.text.trim().is_empty());
+        let Some(mut first) = all.next() else {
+            return Ok(None);
+        };
+        for h in all {
+            first.text.push_str("\n\n---\n\n");
+            first.text.push_str(&h.text);
+        }
+        Ok(Some(first))
     }
 
     fn definition(&self, path: &Path, pos: Position) -> Result<Vec<Location>> {

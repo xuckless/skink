@@ -254,6 +254,65 @@ fn diagnostics_are_converted_cached_and_cleared() {
 }
 
 #[test]
+fn servers_that_only_answer_pulls_are_asked_after_changes_without_hiding_pushed_ones() {
+    // The vscode CSS / HTML / JSON servers never push diagnostics.
+    let path = file("pull.css");
+    let caps =
+        json!({"textDocumentSync": 1, "diagnosticProvider": {"interFileDependencies": false}});
+    let mut text = String::new();
+    let h = harness(caps, move |c, m| {
+        match method(m) {
+            "textDocument/didOpen" => {
+                text = m["params"]["textDocument"]["text"].as_str().unwrap().into();
+            }
+            "textDocument/didChange" => {
+                text = m["params"]["contentChanges"][0]["text"]
+                    .as_str()
+                    .unwrap()
+                    .into();
+            }
+            "textDocument/diagnostic" => {
+                let items = match text.contains("colr") {
+                    true => {
+                        json!([{"range": rng(0, 0, 0, 4), "severity": 2, "message": "Unknown property: 'colr'"}])
+                    }
+                    false => json!([]),
+                };
+                c.reply(&m["id"], json!({"kind": "full", "items": items}));
+            }
+            "textDocument/didSave" => {
+                let uri = m["params"]["textDocument"]["uri"].clone();
+                c.notify(
+                    "textDocument/publishDiagnostics",
+                    json!({"uri": uri, "diagnostics": [{"range": rng(0, 0, 0, 1), "message": "pushed"}]}),
+                );
+            }
+            _ => {}
+        }
+        Flow::Continue
+    });
+    let next = || {
+        let LspEvent::Diagnostics { diagnostics, .. } = h.recv_event() else {
+            panic!("expected diagnostics")
+        };
+        diagnostics
+            .into_iter()
+            .map(|d| d.message)
+            .collect::<Vec<_>>()
+    };
+    h.client.did_open(&path, "css", "colr: red").unwrap();
+    assert_eq!(next(), ["Unknown property: 'colr'"]);
+    h.client.did_change(&path, "color: red").unwrap();
+    assert!(next().is_empty());
+    h.client.did_save(&path).unwrap();
+    // The push arrives first, then the (empty) pull after the save: the
+    // pushed problem stays.
+    assert_eq!(next(), ["pushed"]);
+    assert_eq!(next(), ["pushed"]);
+    assert_eq!(h.client.diagnostics(&path).len(), 1);
+}
+
+#[test]
 fn diagnostics_are_found_under_any_spelling_of_the_path() {
     // Regression: the cache was keyed by the server's URI turned back into a
     // path, so a relative path (or, on Windows, `c:` vs `C:`) never matched.
@@ -388,7 +447,7 @@ fn server_requests_get_correct_replies() {
     let r = |id: Value| h.wait_for(is_response(id));
     assert_eq!(
         r(json!("cfg"))["result"],
-        json!([{"a": 1}, null, {"rust": {"x": {"a": 1}}, "top": true}])
+        json!([{"a": 1}, {}, {"rust": {"x": {"a": 1}}, "top": true}])
     );
     assert_eq!(r(json!(100))["result"], Value::Null);
     assert!(r(json!(100)).get("error").is_none());
@@ -909,13 +968,14 @@ fn child_server_entry() {
     let mut w = io::stdout().lock();
     // libtest leaves `test ... ` unterminated on this line; end it so our header starts a fresh line.
     io::Write::write_all(&mut w, b"\n").unwrap();
-    // A second server for the same files (ruff next to pyright): no hover,
-    // its own diagnostics, completions, folding and a command.
+    // A second server for the same files (ruff next to pyright, Tailwind
+    // beside HTML): its own hover, diagnostics, completions, folding and a
+    // command.
     if std::env::var_os("SKINK_FAKE_LSP_ROLE").is_some_and(|r| r == "second") {
         serve(
             &mut r,
             &mut w,
-            &json!({"completionProvider": {}, "foldingRangeProvider": true,
+            &json!({"completionProvider": {}, "foldingRangeProvider": true, "hoverProvider": true,
                     "codeActionProvider": true,
                     "executeCommandProvider": {"commands": ["second.fix"]}}),
             &log,
@@ -933,6 +993,11 @@ fn child_server_entry() {
                         json!([{"title": "second fix", "command": {"title": "fix", "command": "second.fix"}}]),
                     ),
                     "workspace/executeCommand" => c.reply(&m["id"], json!("ran-second")),
+                    // Only on the second line: elsewhere it knows nothing.
+                    "textDocument/hover" => match m["params"]["position"]["line"] == 1 {
+                        true => c.reply(&m["id"], json!({"contents": "from-second"})),
+                        false => c.reply(&m["id"], Value::Null),
+                    },
                     "textDocument/didOpen" => c.notify(
                         "textDocument/publishDiagnostics",
                         json!({"uri": m["params"]["textDocument"]["uri"], "diagnostics": [{"range": rng(1, 0, 1, 1), "message": "from-second"}]}),
@@ -1273,10 +1338,15 @@ fn two_servers_for_one_language_share_documents_and_merge_answers() {
         .collect();
     labels.sort();
     assert_eq!(labels, ["from-child", "from-second"]);
-    // Hover only the primary has; folding and actions only the second.
+    // Hovers joined, without the server that knew nothing; folding and
+    // actions only the second.
     assert_eq!(
         lsp.hover(&path, p(0, 0)).unwrap().unwrap().text,
         "from-child"
+    );
+    assert_eq!(
+        lsp.hover(&path, p(1, 0)).unwrap().unwrap().text,
+        "from-child\n\n---\n\nfrom-second"
     );
     let folds = lsp.folding_ranges(&path).unwrap();
     assert_eq!(

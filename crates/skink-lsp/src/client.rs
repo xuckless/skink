@@ -124,6 +124,40 @@ struct Caps {
     save_text: bool,
 }
 
+/// A document's diagnostics from one server: what it pushed and what a pull
+/// returned, kept apart so an empty pull never hides pushed ones.
+#[derive(Clone, Default)]
+struct Found {
+    path: PathBuf,
+    pushed: Vec<Diagnostic>,
+    pulled: Vec<Diagnostic>,
+}
+
+impl Found {
+    fn all(&self) -> Vec<Diagnostic> {
+        let mut out = self.pushed.clone();
+        for d in &self.pulled {
+            if !out.contains(d) {
+                out.push(d.clone());
+            }
+        }
+        out
+    }
+}
+
+/// Which list a new set of diagnostics replaces.
+#[derive(Clone, Copy)]
+enum Via {
+    Push,
+    Pull,
+}
+
+/// After the last change, how long pulls wait for more.
+const PULL_QUIET: Duration = Duration::from_millis(200);
+/// A pull the server cancelled ("content modified") is asked again this
+/// many times before the next change.
+const PULL_TRIES: u8 = 3;
+
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -139,7 +173,9 @@ struct Shared {
     closing: AtomicBool,
     docs: Docs,
     /// Keyed by [`uri_key`] so any spelling of a path finds its entry.
-    diagnostics: Mutex<HashMap<String, (PathBuf, Vec<Diagnostic>)>>,
+    diagnostics: Mutex<HashMap<String, Found>>,
+    /// Documents to pull diagnostics for (only for servers that pull).
+    pulls: OnceLock<Sender<String>>,
     caps: OnceLock<Caps>,
     sink: EventSink,
     settings: Option<Value>,
@@ -245,6 +281,101 @@ impl Shared {
 
     fn sync(&self) -> SyncKind {
         self.caps.get().map_or(SyncKind::Full, |c| c.sync)
+    }
+
+    /// Ask for `uri`'s diagnostics soon (servers that pull only).
+    fn pull(&self, uri: String) {
+        if let Some(tx) = self.pulls.get() {
+            let _ = tx.send(uri);
+        }
+    }
+
+    /// Store a document's new diagnostics and report them all.
+    fn found(&self, p: wire::Published, via: Via) {
+        let Some(path) = uri_to_path(&p.uri) else {
+            return;
+        };
+        let all = {
+            let mut store = lock(&self.diagnostics);
+            let key = uri_key(&p.uri);
+            let f = store.entry(key.clone()).or_default();
+            f.path = path.clone();
+            match via {
+                Via::Push => f.pushed = p.diagnostics,
+                Via::Pull => f.pulled = p.diagnostics,
+            }
+            let all = f.all();
+            if all.is_empty() {
+                store.remove(&key);
+            }
+            all
+        };
+        self.event(LspEvent::Diagnostics {
+            server: self.name.clone(),
+            path,
+            version: p.version,
+            diagnostics: all,
+        });
+    }
+}
+
+/// Pull diagnostics for documents that changed, once changes pause. Ends
+/// with the client.
+fn pull_loop(sh: &std::sync::Weak<Shared>, rx: &Receiver<String>) {
+    let mut tries: HashMap<String, u8> = HashMap::new();
+    while let Ok(first) = rx.recv() {
+        let mut due = vec![first];
+        while let Ok(more) = rx.recv_timeout(PULL_QUIET) {
+            if !due.contains(&more) {
+                due.push(more);
+            }
+        }
+        let Some(sh) = sh.upgrade() else {
+            return;
+        };
+        for uri in due {
+            let Some(version) = lock(&sh.docs).get(&uri_key(&uri)).map(|d| d.version) else {
+                continue;
+            };
+            let asked = sh
+                .request(
+                    "textDocument/diagnostic",
+                    json!({"textDocument": {"uri": uri}}),
+                )
+                .and_then(|(_, rx)| {
+                    rx.recv_timeout(DEFAULT_REQUEST_TIMEOUT)
+                        .map_err(|_| LspError::Timeout)
+                });
+            match asked {
+                Ok(Ok(v)) => {
+                    tries.remove(&uri);
+                    // `unchanged` needs a previous result id, which Skink
+                    // never sends; anything else without items is nothing.
+                    let Some(items) = v.get("items").cloned() else {
+                        continue;
+                    };
+                    let params = json!({"uri": uri, "version": version, "diagnostics": items});
+                    match sh.with_resolver(|r| wire::publish_diagnostics(r, params)) {
+                        Ok(p) => sh.found(p, Via::Pull),
+                        Err(e) => sh.message(LogLevel::Warning, e.to_string(), false),
+                    }
+                }
+                // Cancelled or content modified: the document moved on.
+                Ok(Err((code, _))) if code == -32802 || code == -32801 => {
+                    let n = tries.entry(uri.clone()).or_insert(0);
+                    *n += 1;
+                    if *n < PULL_TRIES {
+                        sh.pull(uri);
+                    }
+                }
+                Ok(Err(_)) | Err(_) => {
+                    tries.remove(&uri);
+                }
+            }
+        }
+        if !sh.alive.load(Ordering::Acquire) {
+            return;
+        }
     }
 }
 
@@ -435,6 +566,7 @@ impl LspClient {
             closing: AtomicBool::new(false),
             docs: Mutex::new(HashMap::new()),
             diagnostics: Mutex::new(HashMap::new()),
+            pulls: OnceLock::new(),
             caps: OnceLock::new(),
             sink,
             settings: spec.settings.as_ref().map(|v| with_root(v, root_uri)),
@@ -501,11 +633,23 @@ impl LspClient {
             .and_then(|s| s.get("includeText"))
             .and_then(Value::as_bool)
             .unwrap_or(false);
+        let pull = raw.get("diagnosticProvider").is_some_and(|d| !d.is_null());
         let _ = self.sh.caps.set(Caps {
             raw,
             sync,
             save_text,
         });
+        // The server answers `textDocument/diagnostic`: some (the vscode
+        // CSS, HTML and JSON servers) never push, so Skink asks after each
+        // change.
+        if pull {
+            let (tx, rx) = mpsc::channel();
+            let _ = self.sh.pulls.set(tx);
+            let weak = Arc::downgrade(&self.sh);
+            thread::Builder::new()
+                .name(format!("lsp-pull-{}", self.sh.name))
+                .spawn(move || pull_loop(&weak, &rx))?;
+        }
         self.sh.notify("initialized", json!({}))?;
         // Servers that read settings by push (the JSON server's schemas)
         // get them once; pull-style servers ask workspace/configuration.
@@ -605,10 +749,13 @@ impl LspClient {
             return self.did_change(path, text);
         }
         docs.insert(key, Doc::new(1, text.to_string()));
+        drop(docs);
         self.sh.notify(
             "textDocument/didOpen",
             json!({"textDocument": {"uri": uri, "languageId": language_id, "version": 1, "text": text}}),
-        )
+        )?;
+        self.sh.pull(uri);
+        Ok(())
     }
 
     /// Replace the whole text (full sync; valid for every server).
@@ -623,10 +770,14 @@ impl LspClient {
         if self.sh.sync() == SyncKind::None {
             return Ok(());
         }
+        let version = doc.version;
+        drop(docs);
         self.sh.notify(
             "textDocument/didChange",
-            json!({"textDocument": {"uri": uri, "version": doc.version}, "contentChanges": [{"text": text}]}),
-        )
+            json!({"textDocument": {"uri": uri, "version": version}, "contentChanges": [{"text": text}]}),
+        )?;
+        self.sh.pull(uri);
+        Ok(())
     }
 
     /// Apply `edits` in order (each relative to the result of the previous
@@ -656,10 +807,14 @@ impl LspClient {
             SyncKind::Full => changes = vec![json!({"text": doc.text()})],
             SyncKind::Incremental => {}
         }
+        let version = doc.version;
+        drop(docs);
         self.sh.notify(
             "textDocument/didChange",
-            json!({"textDocument": {"uri": uri, "version": doc.version}, "contentChanges": changes}),
-        )
+            json!({"textDocument": {"uri": uri, "version": version}, "contentChanges": changes}),
+        )?;
+        self.sh.pull(uri);
+        Ok(())
     }
 
     /// `textDocument/didSave`. Includes the text only if the server asked for it.
@@ -673,7 +828,10 @@ impl LspClient {
         if self.sh.caps.get().is_some_and(|c| c.save_text) {
             params["text"] = json!(doc.text());
         }
-        self.sh.notify("textDocument/didSave", params)
+        drop(docs);
+        self.sh.notify("textDocument/didSave", params)?;
+        self.sh.pull(uri);
+        Ok(())
     }
 
     pub fn did_close(&self, path: &Path) -> Result<()> {
@@ -1006,13 +1164,17 @@ impl LspClient {
     pub fn diagnostics(&self, path: &Path) -> Vec<Diagnostic> {
         lock(&self.sh.diagnostics)
             .get(&uri_key(&path_to_uri(path)))
-            .map(|(_, d)| d.clone())
+            .map(Found::all)
             .unwrap_or_default()
     }
 
     /// Latest diagnostics for every file that has some.
     pub fn all_diagnostics(&self) -> Vec<(PathBuf, Vec<Diagnostic>)> {
-        lock(&self.sh.diagnostics).values().cloned().collect()
+        lock(&self.sh.diagnostics)
+            .values()
+            .map(|f| (f.path.clone(), f.all()))
+            .filter(|(_, d)| !d.is_empty())
+            .collect()
     }
 
     // ---- shutdown ----------------------------------------------------------------
@@ -1253,6 +1415,12 @@ fn handle_request(sh: &Arc<Shared>, method: &str, id: Value, params: Value) {
             sh.reply(id, Ok(Value::Null));
         }
         m if m.starts_with("workspace/") && m.ends_with("/refresh") => {
+            if m == "workspace/diagnostic/refresh" {
+                let open: Vec<String> = lock(&sh.docs).keys().cloned().collect();
+                for key in open {
+                    sh.pull(key);
+                }
+            }
             if m == "workspace/semanticTokens/refresh" {
                 sh.event(LspEvent::Refresh {
                     server: sh.name.clone(),
@@ -1319,15 +1487,17 @@ fn with_root(value: &Value, root_uri: &str) -> Value {
     }
 }
 
+/// A section Skink has no settings for is `{}`, as VS Code answers: some
+/// servers (the vscode CSS server) turn validation off on `null`.
 fn config_lookup(settings: Option<&Value>, section: Option<&str>) -> Value {
     let Some(mut cur) = settings else {
-        return Value::Null;
+        return json!({});
     };
     if let Some(s) = section.filter(|s| !s.is_empty()) {
         for part in s.split('.') {
             match cur.get(part) {
                 Some(v) => cur = v,
-                None => return Value::Null,
+                None => return json!({}),
             }
         }
     }
@@ -1347,26 +1517,7 @@ fn handle_notification(sh: &Arc<Shared>, method: &str, params: Value) {
     match method {
         "textDocument/publishDiagnostics" => {
             match sh.with_resolver(|r| wire::publish_diagnostics(r, params)) {
-                Ok(p) => {
-                    let Some(path) = uri_to_path(&p.uri) else {
-                        return;
-                    };
-                    {
-                        let mut store = lock(&sh.diagnostics);
-                        let key = uri_key(&p.uri);
-                        if p.diagnostics.is_empty() {
-                            store.remove(&key);
-                        } else {
-                            store.insert(key, (path.clone(), p.diagnostics.clone()));
-                        }
-                    }
-                    sh.event(LspEvent::Diagnostics {
-                        server: sh.name.clone(),
-                        path,
-                        version: p.version,
-                        diagnostics: p.diagnostics,
-                    });
-                }
+                Ok(p) => sh.found(p, Via::Push),
                 Err(e) => sh.message(LogLevel::Warning, e.to_string(), false),
             }
         }
