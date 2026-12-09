@@ -1,0 +1,21 @@
+[package]
+name = "skink-tools"
+description = "Code tools for agents and scripts: outlines, definitions, references, renames and structural rewrites that answer with the new diagnostics"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+ignore = "0.4"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+similar = { version = "3.2.1", default-features = false, features = ["text"] }
+skink-core = { version = "1.2.5", path = "../skink-core" }
+skink-lsp = { version = "1.2.5", path = "../skink-lsp" }
+skink-syntax = { version = "1.2.5", path = "../skink-syntax" }
+
+[lints]
+workspace = true
