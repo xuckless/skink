@@ -289,15 +289,16 @@ fn the_key_editor_rebinds_unbinds_and_resets() {
 }
 
 #[test]
-fn the_menu_bar_shares_the_tab_row_has_submenus_and_folds_when_narrow() {
+fn the_menu_bar_sits_above_the_tabs_has_submenus_and_folds_when_narrow() {
     let d = temp("menu");
     let mut a = app(&d);
     a.load_user_config();
     let s = screen(&mut a, 100, 20);
     assert!(
-        s[0].contains("File") && s[0].contains("Help") && s[0].contains("scratch"),
-        "titles and tabs on one row: {s:#?}"
+        s[0].contains("File") && s[0].contains("Help") && s[1].contains("scratch"),
+        "titles above the tabs: {s:#?}"
     );
+    assert!(s[0].contains("File    Edit"), "spaced: {s:#?}");
     key(&mut a, KeyCode::F(10));
     assert!(matches!(a.overlay, Overlay::Menu(_)));
     let s = screen(&mut a, 100, 20);

@@ -15,6 +15,9 @@ fn app(text: &str) -> App {
         Backend::Local,
     );
     a.icons = crate::icons::IconSet::Ascii; // plain text so assertions are readable
+    // Row numbers in these tests count from the tab bar (the menu bar has
+    // its own test).
+    a.settings.menubar = false;
     a
 }
 

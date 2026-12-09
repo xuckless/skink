@@ -110,22 +110,14 @@ impl App {
             true => 0,
             false => self.hint_rows(full.height),
         };
-        let [top, body, status, hint_area] = Layout::vertical([
+        let [menu_bar, top, body, status, hint_area] = Layout::vertical([
+            Constraint::Length(u16::from(self.settings.menubar && !zoomed)),
             Constraint::Length(u16::from(!zoomed)),
             Constraint::Min(1),
             Constraint::Length(status_h),
             Constraint::Length(if hint.is_some() { 1 } else { hints }),
         ])
         .areas(full);
-        // The menu bar's titles take the left of the tab bar's row.
-        let menu_w = match self.settings.menubar && top.height > 0 {
-            true => crate::menu::Bar::for_width(top.width)
-                .width()
-                .min(top.width),
-            false => 0,
-        };
-        let [menu_bar, top] =
-            Layout::horizontal([Constraint::Length(menu_w), Constraint::Min(0)]).areas(top);
         if let Some(h) = &hint {
             let style = Style::new().fg(t.c(t.comment)).bg(t.c(t.bg_hl));
             frame.render_widget(

@@ -52,7 +52,7 @@ A key that already does something asks first and says what it replaces. So does 
 
 ## The menu bar
 
-The menus (File, Edit, Selection, View, Go, Code, AI, Git, Run, Help) sit at the left of the tab bar, so they take no row of their own; a click opens one. In a narrow window they fold into one `≡` menu. Entries with `›` open a submenu (Edit › Case, View › Splits, Git › Remote...). F10 opens the menus too; arrows move (Right opens a submenu, Left closes it), Enter runs, a letter jumps, Esc closes. Every entry shows its key. `"menubar": false` gives the tabs the whole row; F10 still works. In a terminal tab F10 stays the program's (htop and mc quit with it).
+The menus (File, Edit, Selection, View, Go, Code, AI, Git, Run, Help) sit on a row above the tabs; a click opens one. In a window too narrow for them they fold into one `≡` menu. Entries with `›` open a submenu (Edit › Case, View › Splits, Git › Remote...). F10 opens the menus too; arrows move (Right opens a submenu, Left closes it), Enter runs, a letter jumps, Esc closes. Every entry shows its key. `"menubar": false` hides the row; F10 still works. In a terminal tab F10 stays the program's (htop and mc quit with it).
 
 ## The files
 

@@ -132,7 +132,7 @@ pub const DEFAULT_SETTINGS: &str = r#"{
     // terminals, tasks and language servers (.envrc and mise ask first).
     "projectenv": true,
     "macoptionisalt": "auto",
-    // Menus (File, Edit, ...) at the left of the tab bar (F10 opens them
+    // A menu bar (File, Edit, ...) above the tabs (F10 opens the menus
     // either way).
     "menubar": true,
     // A row at the bottom with the most useful keys right now.

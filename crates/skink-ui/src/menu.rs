@@ -1,8 +1,8 @@
 //! The menu bar: File / Edit / Selection / View / Go / Code / AI / Git /
 //! Run / Help over the app's actions and `:` commands, with submenus, each
 //! entry with its key from the live keymap. `"menubar": true` (the default)
-//! draws the titles at the left of the tab bar, so it costs no row; a narrow
-//! window folds them into one `≡` menu. F10 opens it (from a document;
+//! draws the titles on their own row above the tabs; a window too narrow for
+//! them folds them into one `≡` menu. F10 opens it (from a document;
 //! terminal tabs keep F10 for their programs), also when the bar is off.
 
 use crate::{App, Overlay, context::When};
@@ -643,12 +643,12 @@ pub enum Bar {
 static FOLDED_BAR: &[(&str, &[Entry])] = &[(FOLDED_TITLE, FOLDED)];
 
 impl Bar {
-    /// Folded when the titles would leave the tabs less than this many
-    /// columns.
-    const TABS_MIN: u16 = 40;
+    /// Space each side of a title.
+    const PAD: u16 = 2;
 
+    /// Folded when the titles do not fit the window.
     pub fn for_width(width: u16) -> Bar {
-        match width >= Bar::Full.width() + Bar::TABS_MIN {
+        match width >= Bar::Full.width() {
             true => Bar::Full,
             false => Bar::Folded,
         }
@@ -661,25 +661,25 @@ impl Bar {
         }
     }
 
-    /// The titles' columns (one space before each, one after the last).
+    /// The titles' columns (padded, after one space).
     pub fn width(self) -> u16 {
         self.menus()
             .iter()
-            .map(|(n, _)| n.width() as u16 + 1)
+            .map(|(n, _)| n.width() as u16 + 2 * Bar::PAD)
             .sum::<u16>()
-            + 2
+            + 1
     }
 
     /// The titles: (x0, x1, menu) from `x`.
     pub fn titles(self, x: u16) -> Vec<(u16, u16, usize)> {
-        let mut at = x;
+        let mut at = x + 1;
         self.menus()
             .iter()
             .enumerate()
             .map(|(i, (name, _))| {
-                let w = name.width() as u16 + 2;
+                let w = name.width() as u16 + 2 * Bar::PAD;
                 let r = (at, at + w, i);
-                at += w - 1;
+                at += w;
                 r
             })
             .collect()
@@ -756,7 +756,7 @@ impl App {
     /// The bar for the window now: as drawn, or (hidden) as F10 draws it
     /// over the tab bar.
     fn bar(&self) -> Bar {
-        Bar::for_width(self.areas.top.width + self.areas.menu.width)
+        Bar::for_width(self.areas.top.width)
     }
 
     /// The `Menu` action (F10).
@@ -811,7 +811,7 @@ impl App {
     /// Where the bar is drawn: at the left of the tab bar, or over the
     /// whole tab bar while a menu is open and the bar is off.
     pub(crate) fn menu_bar_area(&self) -> Rect {
-        if self.areas.menu.width > 0 {
+        if self.areas.menu.height > 0 {
             self.areas.menu
         } else {
             self.areas.top
@@ -823,7 +823,7 @@ impl App {
     pub(crate) fn menu_mouse(&mut self, m: MouseEvent) -> bool {
         let pos = Position::new(m.column, m.row);
         let area = self.menu_bar_area();
-        let shown = self.areas.menu.width > 0;
+        let shown = self.areas.menu.height > 0;
         let open = matches!(self.overlay, Overlay::Menu(_));
         let bar = match &self.overlay {
             Overlay::Menu(menu) => menu.bar,
@@ -905,11 +905,12 @@ impl App {
             _ => (self.bar(), None),
         };
         let area = self.menu_bar_area();
-        if area.height == 0 || (open.is_none() && self.areas.menu.width == 0) {
+        if area.height == 0 || (open.is_none() && self.areas.menu.height == 0) {
             return;
         }
         let bar_style = Style::new().bg(t.c(t.bg_dark)).fg(t.c(t.fg_dim));
-        let mut spans = vec![];
+        let pad = " ".repeat(Bar::PAD as usize);
+        let mut spans = vec![Span::styled(" ", bar_style)];
         for (i, (name, _)) in bar.menus().iter().enumerate() {
             let style = if open == Some(i) {
                 Style::new()
@@ -919,22 +920,10 @@ impl App {
             } else {
                 bar_style
             };
-            spans.push(Span::styled(" ", bar_style));
-            spans.push(Span::styled(*name, style));
+            spans.push(Span::styled(format!("{pad}{name}{pad}"), style));
         }
         frame.render_widget(Clear, area);
         frame.render_widget(Paragraph::new(Line::from(spans)).style(bar_style), area);
-        if self.areas.menu.width > 0 {
-            let edge = Rect {
-                x: area.right().saturating_sub(1),
-                width: 1,
-                ..area
-            };
-            frame.render_widget(
-                Paragraph::new("\u{2502}").style(Style::new().fg(t.c(t.guide)).bg(t.c(t.bg_dark))),
-                edge,
-            );
-        }
         let Some(menu_i) = open else {
             return;
         };

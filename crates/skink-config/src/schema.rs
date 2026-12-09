@@ -133,7 +133,7 @@ pub static KEYS: &[Key] = &[
     Key {
         name: "menubar",
         kind: Kind::Bool,
-        about: "the menu bar at the left of the tab bar (F10 opens the menus either way)",
+        about: "a menu bar above the tabs (F10 opens the menus either way)",
     },
     Key {
         name: "images",
