@@ -24,6 +24,10 @@ Answers from rewrite and implement are code; ask for an explanation and it comes
 
 Files the agent writes are staged and open in the refactor preview when its turn ends (`:review` reopens them). Permission requests show a dialog: Up/Down, Enter or 1-9, Esc rejects. `:agent cancel` stops the turn, `:agent stop` ends the agent (if the agent exits mid-conversation, your next message restarts it and reopens the same conversation when the agent supports that), `:agent send` sends the selection or the terminal's screen. `:model [NAME]` shows or sets the model for this run.
 
+## Code tools for agents
+
+Agents in a terminal tab (Claude Code, Codex, a script) can use Skink's code tools: `skink code outline FILE`, `show FILE#Name`, `find`, `refs`, `def`, `hover`, `diagnostics`, `rename`, `replace`, `search`, `rewrite`, `format`. Edits answer with the problems they added or fixed. Run from a Skink terminal they use this window's open files and warm language servers, refuse to write a file with unsaved edits, and reload the tabs they change; `open` shows a place to you and `selection` tells the agent what you are looking at. `skink mcp` offers the same tools as an MCP server (`claude mcp add skink -- skink mcp`). `skink code --help` lists them; docs/TOOLS.md has the rest.
+
 ## Settings
 
 ```json
