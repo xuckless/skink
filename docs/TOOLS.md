@@ -1,0 +1,82 @@
+# Code tools for agents and scripts
+
+`skink code` and `skink mcp` give agents (and shell scripts) the parts of an
+editor they usually do without: definitions instead of whole files, real
+references instead of grep, renames a language server checks, structural
+search and rewrite, and an answer after every edit that says which errors it
+added or fixed.
+
+```
+skink code outline src/lib.rs              # what is in a file, with line ranges
+skink code show 'src/lib.rs#Parser::next'  # one definition, numbered
+skink code find Parser                     # where things are defined (no server needed)
+skink code refs 'src/lib.rs#Parser::next'  # every use (language server)
+skink code rename 'src/lib.rs#next' advance
+skink code replace 'src/lib.rs#next' < new_next.rs
+skink code search 'unwrap_or(Vec::new())' src --lang rust
+skink code rewrite 'unwrap_or(Vec::new())' 'unwrap_or_default()' src
+skink code diagnostics src/lib.rs
+```
+
+`skink code --help` lists every tool. `--json` prints the data behind each
+answer. Edits take `--dry-run` and then print the diff without writing.
+
+## Targets
+
+| Form | Means |
+|---|---|
+| `PATH#Name` | the definition `Name` in that file |
+| `PATH#Type::method` | a definition inside another one |
+| `PATH:LINE#name` | the word `name` on that line |
+| `PATH:LINE:COL` | that position |
+| `PATH:LINE` | the first word on that line |
+| `#Name` | the definition named `Name` anywhere in the project |
+
+Lines and columns are 1-based, columns count characters.
+
+## What they replace
+
+| Instead of | Use | Why |
+|---|---|---|
+| `cat file`, reading 400 lines to find one function | `outline`, then `show` | a fraction of the tokens |
+| `grep -rn name` | `find` (definitions), `refs` (uses) | no hits in comments, strings or other symbols with the same name |
+| `sed -i s/old/new/g` for a rename | `rename` | the language server decides what is the same symbol, across files |
+| editing a function by line numbers | `replace PATH#Name` | the definition is found again by name, so earlier edits do not shift it |
+| regex rewrites of code | `search` / `rewrite` | patterns match syntax (`$X` one node, `$$$X` any number), not text |
+| a compiler run after each edit | the answer to the edit | rename, replace, rewrite and format wait for the servers and report new and fixed problems |
+
+## Inside Skink
+
+In a Skink terminal tab (`SKINK_IPC` is set), `skink code` and `skink mcp`
+ask the running editor:
+
+- the editor's language servers are already warm, so `refs` and `rename`
+  answer at once;
+- files open in Skink are read from their buffers, unsaved edits included;
+- a file with unsaved edits in Skink is never written (the tool says so);
+- files a tool writes reload in their tabs;
+- `open TARGET` shows a place to the user, `selection` returns what the user
+  is looking at (file, cursor, selected text).
+
+Elsewhere the tools start the language servers themselves (the ones Skink
+would use, with your settings and packages) and stop them when done. The
+first call that needs a server waits until it has indexed the project.
+
+## MCP
+
+`skink mcp` is an MCP server on stdio with the same tools and arguments
+(`tools/list` gives their schemas). For Claude Code:
+
+```
+claude mcp add skink -- skink mcp
+```
+
+Other agents take the same command in their MCP settings. Started from a
+Skink terminal, the server uses that editor; elsewhere, the folder it was
+started in.
+
+## From an embedding host
+
+`skink --embed` accepts the same tools as a `call` request
+(`{"id":7,"method":"call","params":{"tool":"refs","args":{"target":"src/a.rs#f"}}}`),
+answered with `{"text": ..., "data": ...}`. See EMBEDDING.md.

@@ -83,6 +83,7 @@ Requests that carry an `id` are answered with `{"id":…,"result":{…}}` or
 | `command` | `line` | Run a command line as typed after Ctrl-E (`w`, `open src/main.rs:10`, an action name such as `Save`). Result: `{"message": "Saved main.rs"}` (or `null`). |
 | `open` | `path`, `line?`, `col?` | Open a file as a tab (1-based line and column). |
 | `quit` | — | Quit as `:qa` does (asks about unsaved files first). |
+| `call` | `tool`, `args` | Run a code tool (outline, show, find, def, refs, hover, diagnostics, rename, replace, search, rewrite, format, open, selection; `skink code --help` describes them and their arguments). Needs an `id`. Result: `{"text": "...", "data": {...}}`; edits answer with the problems they added or fixed. |
 
 Key names are Skink's (the same as in `bindings.json`): `Ctrl-S`,
 `Alt-Shift-Up`, `F5`, `Enter`, `Esc`, `Tab`, `Shift-Tab`, `Backspace`,

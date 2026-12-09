@@ -13,14 +13,15 @@ const USAGE: &str = "usage: skink [--version] [--scratch|--project] [path[:line[
        skink --doctor                            (check this terminal and machine)
        skink --setup [git|editor] [-y]           (make Skink the editor of git and other tools)
        skink --uninstall NAME | --list | --search TEXT | --update-packages
+       skink code TOOL ARGS...                   (code tools for agents and scripts; skink code --help)
+       skink mcp                                 (the same tools as an MCP server on stdio)
+       skink --embed [path ...]                  (for a GUI: JSON lines on stdin/stdout, docs/EMBEDDING.md)
   path may be a file or a directory (several open as tabs; further
   directories join the file tree); no path inside a project restores
   its last session.
   Files git or other tools hand their editor (COMMIT_EDITMSG, rebase lists,
   temp files) open lean: one buffer, Ctrl-Q done, :cq cancels (exit 1).
   --scratch forces that mode, --project the full editor.
-  skink --embed [path ...]   for a GUI: requests on stdin, screen
-  changes on stdout, one JSON object per line (docs/EMBEDDING.md).
   skink --diff A B   compare two files side by side (n/p next change,
   < > copy a change across, Enter edits, s saves). skink --setup git
   makes it git's difftool.";
@@ -71,6 +72,12 @@ fn main() -> ExitCode {
     }
     if args.first().is_some_and(|a| a == "--setup") {
         return ExitCode::from(skink_ui::setup::main(&args[1..]));
+    }
+    if args.first().is_some_and(|a| a == "code") {
+        return ExitCode::from(skink_ui::toolbox::code_main(&args[1..]));
+    }
+    if args.first().is_some_and(|a| a == "mcp") {
+        return ExitCode::from(skink_ui::toolbox::mcp_main(&args[1..]));
     }
     if args.first().is_some_and(|a| a == "ssh") {
         let code = skink_ui::ssh::main(&args[1..]);

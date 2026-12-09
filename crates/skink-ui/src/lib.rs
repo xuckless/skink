@@ -67,6 +67,7 @@ pub mod remote;
 mod remote_session;
 mod resume;
 mod review;
+pub mod toolbox;
 pub use remote_session::notify_main as remote_notify_main;
 mod jsontree;
 mod minitoml;
@@ -387,6 +388,9 @@ pub struct App {
     launch: lean::LaunchMode,
     /// Hand-off socket for `skink FILE` run inside a terminal tab.
     handoff: handoff::ServerState,
+    /// Code tools running for agents (`skink code` / `skink mcp` in a
+    /// terminal tab, `call` from an embed host).
+    tools: toolbox::ToolJobs,
     /// Running under `skink ssh` (port detection and forwards).
     remote: remote_session::RemoteState,
     /// This process's exit status (`:cq` cancels).
@@ -500,6 +504,7 @@ impl App {
             font_job: zoom::FontJob::Idle,
             launch: lean::LaunchMode::Project,
             handoff: handoff::ServerState::NotStarted,
+            tools: toolbox::ToolJobs::default(),
             remote: remote_session::RemoteState::Local,
             exit: Exit::Done,
             title: title::WindowTitle::default(),
@@ -1300,6 +1305,21 @@ impl App {
 
     // ---- language servers -------------------------------------------------
 
+    /// The link to the language servers, once there is an event loop to
+    /// wake (tests and headless use have none).
+    pub(crate) fn start_lsp_link(&mut self) {
+        if self.lsp.is_some() || self.wake.is_none() {
+            return;
+        }
+        let wake = self.wake.clone();
+        let langs = self.lsp_languages();
+        self.lsp = Some(lsp::LspLink::start(self.project_root(), langs, move || {
+            if let Some(w) = &wake {
+                w();
+            }
+        }));
+    }
+
     /// Start the LSP link if needed and tell it about the live document.
     fn lsp_attach_live(&mut self) {
         if !self.lsp_enabled
@@ -1309,15 +1329,7 @@ impl App {
         {
             return;
         }
-        if self.lsp.is_none() {
-            let wake = self.wake.clone();
-            let langs = self.lsp_languages();
-            self.lsp = Some(lsp::LspLink::start(self.project_root(), langs, move || {
-                if let Some(w) = &wake {
-                    w();
-                }
-            }));
-        }
+        self.start_lsp_link();
         let (Some(link), Some(path)) = (&self.lsp, &self.doc.canon) else {
             return;
         };
@@ -1728,6 +1740,7 @@ impl App {
         self.poll_git();
         self.poll_debug();
         self.poll_handoff();
+        self.poll_tools();
         self.remote_tick();
         self.stop_idle_servers();
         self.report_resume();

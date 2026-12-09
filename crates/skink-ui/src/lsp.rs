@@ -108,6 +108,8 @@ pub struct Activity {
 
 const LOG_MAX: usize = 2000;
 
+pub type ProviderSlot = Arc<OnceLock<(Backend, Arc<dyn LspProvider>)>>;
+
 pub struct LspLink {
     /// Set once the worker has chosen local or EveryAI-delegated servers
     /// (probing the host can take a moment, so it happens off the UI thread).
@@ -167,6 +169,11 @@ impl LspLink {
             next_ticket: 1,
             activity: Activity::default(),
         }
+    }
+
+    /// The provider, once the worker has chosen it (tools share it).
+    pub fn provider_slot(&self) -> ProviderSlot {
+        Arc::clone(&self.provider)
     }
 
     /// Queue `ask` about `path`; edits already sent are seen first.

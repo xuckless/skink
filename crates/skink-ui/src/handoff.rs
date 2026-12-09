@@ -35,9 +35,33 @@ pub struct Request {
     pub mode: LaunchMode,
 }
 
+/// A code tool for the parent to run (`skink code`, `skink mcp` in a
+/// terminal tab).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ToolCall {
+    pub token: String,
+    pub tool: String,
+    #[serde(default)]
+    pub args: serde_json::Value,
+    /// The caller's working folder: relative paths start there.
+    pub cwd: PathBuf,
+}
+
+/// How a tool run went.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub enum ToolAnswer {
+    Done {
+        text: String,
+        data: serde_json::Value,
+    },
+    Failed(String),
+}
+
 /// The parent's answer.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub enum Reply {
+    /// A tool's answer.
+    Tool(ToolAnswer),
     /// A normal tab opened; nothing to wait for.
     Opened,
     /// The lean tab closed after `Ctrl-Q` / closing it.
@@ -185,10 +209,16 @@ pub enum Waiter {
     Remote(Conn),
 }
 
+/// What a request line holds.
+enum Wire {
+    Open(Request),
+    Tool(Box<ToolCall>),
+}
+
 /// A request that passed the token check.
-pub struct Incoming {
-    pub req: Request,
-    pub conn: Conn,
+pub enum Incoming {
+    Open { req: Request, conn: Conn },
+    Tool { call: ToolCall, conn: Conn },
 }
 
 /// The parent side, started with the first terminal tab.
@@ -304,15 +334,24 @@ fn serve(s: Stream, token: &str, tx: &mpsc::Sender<Incoming>, wake: &crate::Wake
             return;
         };
         let conn = Conn(s);
-        let req: Request = match read_line(reader) {
-            Ok(r) => r,
+        let v: serde_json::Value = match read_line(reader) {
+            Ok(v) => v,
             Err(e) => return conn.reply(Reply::Refused(format!("bad request: {e}"))),
         };
-        if !same(&req.token, &token) {
+        if !same(v["token"].as_str().unwrap_or(""), &token) {
             return conn.reply(Reply::Refused("wrong token".into()));
         }
         let _ = conn.0.set_read_timeout(None);
-        if tx.send(Incoming { req, conn }).is_ok() {
+        let incoming = match v.get("tool").is_some() {
+            true => serde_json::from_value(v).map(|call| Wire::Tool(Box::new(call))),
+            false => serde_json::from_value(v).map(Wire::Open),
+        };
+        let incoming = match incoming {
+            Ok(Wire::Open(req)) => Incoming::Open { req, conn },
+            Ok(Wire::Tool(call)) => Incoming::Tool { call: *call, conn },
+            Err(e) => return conn.reply(Reply::Refused(format!("bad request: {e}"))),
+        };
+        if tx.send(incoming).is_ok() {
             wake();
         }
     });
@@ -329,7 +368,7 @@ fn same(a: &str, b: &str) -> bool {
 
 /// Child side: ask the parent and wait for its answer. `Err` when the
 /// parent is not reachable (the caller then opens the file itself).
-pub fn ask(endpoint: &Endpoint, req: &Request) -> Result<Reply, AskError> {
+pub fn ask(endpoint: &Endpoint, req: &impl Serialize) -> Result<Reply, AskError> {
     let mut s = Stream::connect(endpoint).map_err(AskError::Unreachable)?;
     send_line(&mut s, req).map_err(AskError::Unreachable)?;
     read_line(s).map_err(AskError::Lost)
@@ -398,8 +437,11 @@ mod tests {
             assert!(std::time::Instant::now() < end, "the request never arrived");
             std::thread::sleep(Duration::from_millis(5));
         };
-        assert_eq!(got.req.mode, lean());
-        got.conn.reply(Reply::Cancelled);
+        let Incoming::Open { req: asked, conn } = got else {
+            panic!("a file to open")
+        };
+        assert_eq!(asked.mode, lean());
+        conn.reply(Reply::Cancelled);
         assert_eq!(join_within(child, 10).unwrap(), Reply::Cancelled);
 
         let bad = ask(&server.endpoint, &req("nope", lean())).unwrap();

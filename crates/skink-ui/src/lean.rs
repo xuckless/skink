@@ -428,11 +428,20 @@ impl App {
         };
         let got: Vec<Incoming> = std::iter::from_fn(|| s.try_recv()).collect();
         for i in got {
-            self.open_handed_off(i);
+            match i {
+                Incoming::Open { req, conn } => self.open_handed_off(req, conn),
+                Incoming::Tool { call, conn } => {
+                    self.tool_call(call, crate::toolbox::ToolSink::Ipc(conn));
+                }
+            }
         }
     }
 
-    pub(crate) fn open_handed_off(&mut self, Incoming { req, conn }: Incoming) {
+    pub(crate) fn open_handed_off(
+        &mut self,
+        req: crate::handoff::Request,
+        conn: crate::handoff::Conn,
+    ) {
         let canon = crate::doc::canonical(&req.path);
         match self.find_doc(|d| d.canon.as_ref() == Some(&canon)) {
             Some(i) => self.switch_to(i),
@@ -606,6 +615,7 @@ pub fn hand_off(
         Ok(Reply::Opened | Reply::Done) => HandOff::Finished(Exit::Done),
         Ok(Reply::Cancelled) => HandOff::Finished(Exit::Cancelled),
         Ok(Reply::Refused(why)) => HandOff::Unreachable(why),
+        Ok(Reply::Tool(_)) => HandOff::Unreachable("unexpected answer".into()),
         Err(AskError::Unreachable(e)) => HandOff::Unreachable(e.to_string()),
         // The Skink window went away while the file was open: the edit
         // did not finish, so the caller should not go on with it.

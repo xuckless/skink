@@ -72,6 +72,19 @@ pub struct Workspace {
     held: HashMap<PathBuf, Held>,
     /// Files this workspace opened in the language servers.
     synced: Mutex<HashSet<PathBuf>>,
+    /// What cold servers report doing (their events are ours to read).
+    indexing: Mutex<Indexing>,
+}
+
+/// Work-done progress of servers this workspace started.
+#[derive(Default)]
+struct Indexing {
+    /// Progress token -> title, while it runs.
+    busy: HashMap<String, String>,
+    /// Some server reported progress at all.
+    seen: bool,
+    /// When `busy` last became empty.
+    idle_since: Option<Instant>,
 }
 
 /// A position in a file, resolved from a target.
@@ -87,7 +100,14 @@ struct Spot {
 }
 
 const CANDIDATES_SHOWN: usize = 10;
-const COLD_RETRY: Duration = Duration::from_secs(30);
+/// After indexing: how long empty answers are asked again.
+const COLD_RETRY: Duration = Duration::from_secs(10);
+/// The longest wait for a server to finish indexing.
+const INDEX_MAX: Duration = Duration::from_secs(180);
+/// A server that reports no progress has this long to start.
+const ANNOUNCE: Duration = Duration::from_secs(3);
+/// Indexing is over once nothing ran for this long.
+const SETTLED: Duration = Duration::from_secs(1);
 
 fn canonical(p: &Path) -> PathBuf {
     std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf())
@@ -121,6 +141,7 @@ impl Workspace {
             warmth,
             held: HashMap::new(),
             synced: Mutex::new(HashSet::new()),
+            indexing: Mutex::new(Indexing::default()),
         }
     }
 
@@ -128,6 +149,18 @@ impl Workspace {
     pub fn with_held(mut self, held: impl IntoIterator<Item = (PathBuf, Held)>) -> Self {
         self.held = held.into_iter().map(|(p, h)| (canonical(&p), h)).collect();
         self
+    }
+
+    /// Use these language servers (the editor's, once it has them).
+    pub fn with_lsp(mut self, lsp: Option<Arc<dyn LspProvider>>) -> Self {
+        self.lsp = lsp;
+        self
+    }
+
+    /// Where a target points: file, 0-based line and column.
+    pub fn locate(&self, target: &str) -> Result<(PathBuf, usize, usize), String> {
+        let s = self.resolve(target)?;
+        Ok((s.path, s.line, s.col))
     }
 
     pub fn root(&self) -> &Path {
@@ -254,13 +287,60 @@ impl Workspace {
         let _ = lsp.did_save(p);
     }
 
-    /// Ask until there is an answer while cold servers index.
+    /// Cold servers: wait until they have finished indexing (their
+    /// `$/progress` reports went quiet), or said nothing for a moment.
+    fn wait_indexed(&self) {
+        let (Warmth::Cold { since }, Some(lsp)) = (self.warmth, self.lsp.as_deref()) else {
+            return;
+        };
+        let deadline = Instant::now() + INDEX_MAX;
+        loop {
+            let mut ix = self.indexing.lock().unwrap_or_else(|e| e.into_inner());
+            for ev in lsp.poll_events() {
+                if let skink_lsp::LspEvent::Progress {
+                    token, title, done, ..
+                } = ev
+                {
+                    ix.seen = true;
+                    match done {
+                        true => {
+                            ix.busy.remove(&token);
+                        }
+                        false => {
+                            ix.busy.insert(token, title.unwrap_or_default());
+                        }
+                    }
+                }
+            }
+            match ix.busy.is_empty() {
+                true => {
+                    ix.idle_since.get_or_insert_with(Instant::now);
+                }
+                false => ix.idle_since = None,
+            }
+            let quiet = ix.idle_since.is_some_and(|t| t.elapsed() >= SETTLED);
+            let done = match ix.seen {
+                true => quiet,
+                false => since.elapsed() >= ANNOUNCE,
+            };
+            if done || Instant::now() > deadline {
+                return;
+            }
+            drop(ix);
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    /// Ask, and ask again for a while when cold servers answer nothing or
+    /// "content modified" right after indexing.
     fn asking<T>(&self, mut ask: impl FnMut() -> Result<Vec<T>, String>) -> Result<Vec<T>, String> {
+        self.wait_indexed();
+        let ready = Instant::now();
         loop {
             let got = ask();
             let retry = match (&got, self.warmth) {
-                (Ok(v), Warmth::Cold { since }) => v.is_empty() && since.elapsed() < COLD_RETRY,
-                (Err(_), Warmth::Cold { since }) => since.elapsed() < COLD_RETRY,
+                (Ok(v), Warmth::Cold { .. }) => v.is_empty() && ready.elapsed() < COLD_RETRY,
+                (Err(_), Warmth::Cold { .. }) => ready.elapsed() < COLD_RETRY,
                 (_, Warmth::Warm) => false,
             };
             if !retry {
@@ -551,9 +631,13 @@ impl Workspace {
                 self.sync(&s.path, &s.text)?;
                 let lsp = self.lsp(&s.path)?;
                 let pos = Position::new(s.line, s.col);
-                let edit = lsp
-                    .rename(&s.path, pos, to)
-                    .map_err(|e| e.to_string())?
+                let edit = self
+                    .asking(|| {
+                        lsp.rename(&s.path, pos, to)
+                            .map(|e| e.into_iter().collect())
+                            .map_err(|e| e.to_string())
+                    })?
+                    .pop()
                     .ok_or_else(|| {
                         format!(
                             "the language server cannot rename `{}` here",
@@ -737,6 +821,7 @@ impl Workspace {
             }
         }
         let wait = Duration::from_secs_f64(wait.unwrap_or(3.0).clamp(0.0, 120.0));
+        self.wait_indexed();
         let before = vec![Vec::new(); checked.len()];
         let now = self.settle(&checked, &before, wait);
         let mut out = String::new();
@@ -975,6 +1060,15 @@ impl Workspace {
             if checked.contains(p) {
                 let _ = self.sync(p, a);
             }
+        }
+        if !checked.is_empty() {
+            // What the problems were before, once servers have looked.
+            self.wait_indexed();
+            let _ = self.settle(
+                &checked,
+                &self.diagnostics_of(&checked),
+                Duration::from_secs(2),
+            );
         }
         let before = self.diagnostics_of(&checked);
         for (p, _, b) in &changes {

@@ -60,6 +60,12 @@ pub enum Incoming {
     Quit {
         id: Option<Value>,
     },
+    /// A code tool (`skink code --help` lists them); answered when done.
+    Call {
+        id: Value,
+        tool: String,
+        args: Value,
+    },
     Bad {
         id: Option<Value>,
         error: String,
@@ -135,6 +141,15 @@ pub fn parse(line: &str) -> Incoming {
             None => bad("open needs \"path\"".into()),
         },
         "quit" => Incoming::Quit { id },
+        "call" => match (id.clone(), text("tool")) {
+            (Some(id), Some(tool)) => Incoming::Call {
+                id,
+                tool,
+                args: p.get("args").cloned().unwrap_or(json!({})),
+            },
+            (None, _) => bad("call needs an id".into()),
+            (_, None) => bad("call needs \"tool\"".into()),
+        },
         "" => bad("no method".into()),
         m => bad(format!("unknown method {m:?}")),
     }
@@ -403,6 +418,15 @@ impl<W: Write> Embed<W> {
 
     /// Draw a frame and send what changed.
     pub fn draw(&mut self, app: &mut App) -> io::Result<()> {
+        for (id, a) in std::mem::take(&mut app.tools.embed) {
+            let r = match a {
+                crate::handoff::ToolAnswer::Done { text, data } => {
+                    Ok(json!({"text": text, "data": data}))
+                }
+                crate::handoff::ToolAnswer::Failed(e) => Err(e),
+            };
+            self.reply(Some(id), r)?;
+        }
         if *self.area.borrow() == Area::Unknown {
             return Ok(());
         }
@@ -523,6 +547,16 @@ impl<W: Write> Embed<W> {
             Incoming::Quit { id } => {
                 app.run_command("qa");
                 self.reply(id, Ok(json!({})))
+            }
+            Incoming::Call { id, tool, args } => {
+                let call = crate::handoff::ToolCall {
+                    token: String::new(),
+                    tool,
+                    args,
+                    cwd: std::env::current_dir().unwrap_or_default(),
+                };
+                app.tool_call(call, crate::toolbox::ToolSink::Embed(id));
+                Ok(())
             }
             Incoming::Bad { id, error } => self.reply(id, Err(error)),
         }
