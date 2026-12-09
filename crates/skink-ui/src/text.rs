@@ -94,7 +94,48 @@ pub struct LineStyle<'a> {
     pub sel_eol: bool,
     /// Indent guide glyph and style; `None` disables guides.
     pub guide: Option<(&'a str, Style)>,
+    /// Spaces and tabs drawn as markers; `None` draws them blank.
+    pub marks: Option<Marks<'a>>,
     pub tab: usize,
+}
+
+/// Which whitespace gets a marker, and how it looks.
+#[derive(Clone, Copy)]
+pub struct Marks<'a> {
+    pub shown: Shown,
+    pub space: &'a str,
+    pub tab: &'a str,
+    pub style: Style,
+}
+
+/// Where whitespace markers appear.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Shown {
+    Selection,
+    Trailing,
+    All,
+}
+
+impl<'a> Marks<'a> {
+    /// From the `whitespace` setting; `None` for off.
+    pub fn of(
+        w: skink_config::Whitespace,
+        icons: crate::icons::IconSet,
+        style: Style,
+    ) -> Option<Marks<'a>> {
+        let shown = match w {
+            skink_config::Whitespace::Off => return None,
+            skink_config::Whitespace::Selection => Shown::Selection,
+            skink_config::Whitespace::Trailing => Shown::Trailing,
+            skink_config::Whitespace::All => Shown::All,
+        };
+        Some(Marks {
+            shown,
+            space: icons.space(),
+            tab: icons.tab(),
+            style,
+        })
+    }
 }
 
 /// The part of `line` visible in `[hscroll, hscroll + width)` as styled
@@ -114,6 +155,13 @@ pub fn spans_until(
 ) -> Vec<Span<'static>> {
     let indent_end = line.chars().take_while(|c| *c == ' ' || *c == '\t').count();
     let indent_w = display_col(line, indent_end, ls.tab);
+    let trailing = line.trim_end_matches([' ', '\t']).chars().count();
+    let marked = |i: usize| match ls.marks.map(|m| m.shown) {
+        None => false,
+        Some(Shown::All) => true,
+        Some(Shown::Trailing) => i >= trailing,
+        Some(Shown::Selection) => ls.sel.is_some_and(|(s, e)| i >= s && i < e),
+    };
     let mut cells: Vec<(String, Style)> = Vec::with_capacity(width);
     let mut hl_i = 0;
     let mut x = 0;
@@ -152,9 +200,13 @@ pub fn spans_until(
                 let guide = ls
                     .guide
                     .filter(|_| i < indent_end && col < indent_w && col % ls.tab == 0);
-                match guide {
-                    Some((g, gs)) => cells.push((g.to_owned(), st.patch(gs))),
-                    None => cells.push((" ".to_owned(), st)),
+                let mark = ls
+                    .marks
+                    .filter(|_| c == '\t' && col == start.max(hscroll) && marked(i));
+                match (guide, mark) {
+                    (Some((g, gs)), _) => cells.push((g.to_owned(), st.patch(gs))),
+                    (None, Some(m)) => cells.push((m.tab.to_owned(), st.patch(m.style))),
+                    (None, None) => cells.push((" ".to_owned(), st)),
                 }
             }
         } else if c == ' '
@@ -165,6 +217,8 @@ pub fn spans_until(
         {
             let (g, gs) = ls.guide.unwrap_or(("|", Style::new()));
             cells.push((g.to_owned(), st.patch(gs)));
+        } else if let Some(m) = ls.marks.filter(|_| c == ' ' && marked(i)) {
+            cells.push((m.space.to_owned(), st.patch(m.style)));
         } else if w > 0 {
             cells.push((g.to_owned(), st));
             // A wide cluster occupies its extra columns itself.
@@ -212,6 +266,7 @@ mod tests {
             sel_style: Style::new().add_modifier(Modifier::REVERSED),
             sel_eol: false,
             guide: None,
+            marks: None,
             tab: 4,
         }
     }
@@ -277,5 +332,27 @@ mod tests {
         assert_eq!(plain(spans("        x", 0, 10, &l)), "|   |   x ");
         assert_eq!(plain(spans("\t\tx", 0, 10, &l)), "|   |   x ");
         assert_eq!(plain(spans("x", 0, 3, &l)), "x  ");
+    }
+
+    #[test]
+    fn whitespace_markers_follow_the_setting_and_leave_guides_alone() {
+        let mark = |shown| Marks {
+            shown,
+            space: ".",
+            tab: ">",
+            style: Style::new(),
+        };
+        let line = "\tlet x = 1;  ";
+        let mut l = ls(Some((4, 9)), &[]);
+        l.marks = Some(mark(Shown::All));
+        assert_eq!(plain(spans(line, 0, 18, &l)), ">   let.x.=.1;..  ");
+        l.marks = Some(mark(Shown::Trailing));
+        assert_eq!(plain(spans(line, 0, 18, &l)), "    let x = 1;..  ");
+        l.marks = Some(mark(Shown::Selection));
+        assert_eq!(plain(spans(line, 0, 18, &l)), "    let.x.=.1;    ");
+        // An indent guide wins over the marker at its tab stop.
+        l.guide = Some(("|", Style::new()));
+        l.marks = Some(mark(Shown::All));
+        assert_eq!(plain(spans("    x", 0, 6, &l)), "|...x ");
     }
 }

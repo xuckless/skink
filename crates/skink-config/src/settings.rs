@@ -94,6 +94,8 @@ pub const DEFAULT_SETTINGS: &str = r#"{
     "icons": "auto",
     "syntax": true,
     "indentguides": true,
+    // Spaces as · and tabs as →: "off", "selection", "trailing" or "all".
+    "whitespace": "selection",
     "autoclose": true,
     "tabstospaces": false,
     "formatonsave": false,
@@ -180,6 +182,19 @@ pub enum MacOption {
     /// Type the characters as they are.
     Never,
 }
+
+/// Which spaces and tabs are drawn as markers (`"whitespace"`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Whitespace {
+    Off,
+    /// Inside the selection (VS Code's default).
+    Selection,
+    /// After the last character of a line.
+    Trailing,
+    All,
+}
+
+const WHITESPACE_ERR: &str = "whitespace must be \"off\", \"selection\", \"trailing\" or \"all\"";
 
 /// When changed files are saved without asking (`"autosave"`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -336,6 +351,8 @@ pub struct Settings {
     pub icons: String,
     pub syntax: bool,
     pub indent_guides: bool,
+    /// Which spaces and tabs are drawn as `·` and `→`.
+    pub whitespace: Whitespace,
     /// Close brackets and quotes while typing.
     pub autoclose: bool,
     /// Indent with spaces in files whose style cannot be detected.
@@ -524,6 +541,7 @@ impl Default for Settings {
             icons: "auto".into(),
             syntax: true,
             indent_guides: true,
+            whitespace: Whitespace::Selection,
             autoclose: true,
             tabs_to_spaces: false,
             format_on_save: false,
@@ -749,6 +767,14 @@ impl Settings {
                 }
                 ("syntax", Value::Bool(b)) => s.syntax = *b,
                 ("indentguides", Value::Bool(b)) => s.indent_guides = *b,
+                ("whitespace", Value::String(x)) => match x.as_str() {
+                    "off" => s.whitespace = Whitespace::Off,
+                    "selection" => s.whitespace = Whitespace::Selection,
+                    "trailing" => s.whitespace = Whitespace::Trailing,
+                    "all" => s.whitespace = Whitespace::All,
+                    _ => errs.push(WHITESPACE_ERR.into()),
+                },
+                ("whitespace", _) => errs.push(WHITESPACE_ERR.into()),
                 ("autoclose", Value::Bool(b)) => s.autoclose = *b,
                 ("tabstospaces", Value::Bool(b)) => s.tabs_to_spaces = *b,
                 ("formatonsave", Value::Bool(b)) => s.format_on_save = *b,

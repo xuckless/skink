@@ -9,8 +9,8 @@ pub use remotes::{AutoForward, ForwardSpec, Remote};
 pub use settings::{
     AgentChoice, AiMode, AiSettings, AutoSave, DEFAULT_BINDINGS_FILE, DEFAULT_SETTINGS,
     EffortChoice, LspSetting, MacOption, ModelChoice, ProjectPrograms, Settings, UpdatePolicy,
-    config_dir, data_dir, font_dir, font_dirs, parse_bindings, project_settings_path, recent_load,
-    recent_push, relaxed_json, state_dir,
+    Whitespace, config_dir, data_dir, font_dir, font_dirs, parse_bindings, project_settings_path,
+    recent_load, recent_push, relaxed_json, state_dir,
 };
 
 use std::collections::HashMap;

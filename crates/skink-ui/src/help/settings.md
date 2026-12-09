@@ -71,6 +71,8 @@ Saving settings.json applies it. Config lives in `~/.config/skink` (or `$SKINK_C
 
 A `[section]` is named by language (rust, typescript, tsx, javascript, python, go, dart, …) or by extension (`"[md]"`).
 
+`"whitespace"` draws spaces as `·` and tabs as `→`: `"selection"` (the default) inside the selection only, `"trailing"` after a line's last character, `"all"` everywhere, `"off"` never. Per language too: `"[md]": {"whitespace": "trailing"}`.
+
 Opening or saving a settings file checks it: bad JSON, unknown keys (with "did you mean"), wrong types and out-of-range values show in the gutter and in Shift-F8, at the key. Inside a key's quotes, completion offers every setting with its description. JSON schemas for both files are written to the state folder and handed to vscode-json-language-server when installed.
 
 ## .editorconfig

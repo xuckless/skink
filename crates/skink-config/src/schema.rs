@@ -71,6 +71,11 @@ pub static KEYS: &[Key] = &[
         about: "faint lines at each indent level",
     },
     Key {
+        name: "whitespace",
+        kind: Kind::Enum(&["off", "selection", "trailing", "all"]),
+        about: "draw spaces as · and tabs as →: never, in the selection, at line ends, everywhere",
+    },
+    Key {
         name: "autoclose",
         kind: Kind::Bool,
         about: "close brackets and quotes while typing",
@@ -255,9 +260,9 @@ pub static KEYS: &[Key] = &[
 /// The heading a setting is listed under in the settings screen.
 pub fn group_of(key: &str) -> &'static str {
     match key {
-        "colorscheme" | "icons" | "indentguides" | "rulers" | "colorcolumn" | "stickyscroll"
-        | "inlayhints" | "menubar" | "hints" | "images" | "occurrences" | "semantictokens"
-        | "colorswatches" => "Appearance",
+        "colorscheme" | "icons" | "indentguides" | "whitespace" | "rulers" | "colorcolumn"
+        | "stickyscroll" | "inlayhints" | "menubar" | "hints" | "images" | "occurrences"
+        | "semantictokens" | "colorswatches" => "Appearance",
         "tabsize" | "tabstospaces" | "autoclose" | "autocomplete" | "formatonsave" | "syntax"
         | "autosave" => "Editing",
         "keymap" | "macoptionisalt" => "Keys",

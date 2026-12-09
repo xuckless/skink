@@ -481,6 +481,7 @@ impl App {
                 sel_style: base,
                 sel_eol: false,
                 guide: None,
+                marks: None,
                 tab,
             };
             let plain = base.remove_modifier(Modifier::CROSSED_OUT | Modifier::BOLD);

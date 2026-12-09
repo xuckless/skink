@@ -117,6 +117,7 @@ impl App {
                 sel_style: base,
                 sel_eol: false,
                 guide: None,
+                marks: None,
                 tab: ed.tab_width,
             };
             let text = ed.buffer.line_text(line);

@@ -751,6 +751,14 @@ impl App {
             .selection()
             .map(|(s, e)| (ed.cursor_at(s), ed.cursor_at(e)));
         let guide = show_guides.then(|| (self.icons.guide(), Style::new().fg(t.c(t.guide))));
+        let marks = match page {
+            true => None,
+            false => crate::text::Marks::of(
+                self.doc_settings().whitespace,
+                self.icons,
+                Style::new().fg(t.c(t.guide)),
+            ),
+        };
 
         let mut lines = Vec::with_capacity(rows.len());
         for (r, vr) in vrows.iter().enumerate() {
@@ -824,6 +832,7 @@ impl App {
                 sel_style: Style::new().bg(t.c(t.bg_sel)),
                 sel_eol: range.is_some_and(|(_, e)| e > len),
                 guide,
+                marks,
                 tab,
             };
             let (git_glyph, git_fg) = git_marks[r].unwrap_or((" ", t.line_nr));

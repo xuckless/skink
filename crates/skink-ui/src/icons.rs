@@ -107,6 +107,13 @@ impl IconSet {
     pub fn guide(self) -> &'static str {
         self.pick("\u{2502}", "│", "|")
     }
+    /// A space and a tab, when whitespace is shown.
+    pub fn space(self) -> &'static str {
+        self.pick("·", "·", ".")
+    }
+    pub fn tab(self) -> &'static str {
+        self.pick("→", "→", ">")
+    }
 
     /// Icon for a file, by name then extension.
     pub fn file(self, path: &Path) -> &'static str {
