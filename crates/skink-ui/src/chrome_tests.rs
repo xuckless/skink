@@ -11,7 +11,7 @@ use ratatui::{
 use skink_core::Buffer;
 use std::path::PathBuf;
 
-fn temp(tag: &str) -> PathBuf {
+pub(crate) fn temp(tag: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!("skink-chrome-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
@@ -19,7 +19,7 @@ fn temp(tag: &str) -> PathBuf {
 }
 
 /// An app whose config folder is `dir/cfg` (never the real one).
-fn app(dir: &std::path::Path) -> App {
+pub(crate) fn app(dir: &std::path::Path) -> App {
     let mut a = App::new(
         Editor::new(Buffer::from_text("one\ntwo\n")),
         Keymap::defaults(),
@@ -31,7 +31,7 @@ fn app(dir: &std::path::Path) -> App {
     a
 }
 
-fn press(a: &mut App, code: KeyCode, mods: KeyModifiers) {
+pub(crate) fn press(a: &mut App, code: KeyCode, mods: KeyModifiers) {
     a.handle_key(KeyEvent::new(code, mods));
 }
 
@@ -39,19 +39,19 @@ fn key(a: &mut App, code: KeyCode) {
     press(a, code, KeyModifiers::NONE);
 }
 
-fn type_str(a: &mut App, s: &str) {
+pub(crate) fn type_str(a: &mut App, s: &str) {
     for c in s.chars() {
         key(a, KeyCode::Char(c));
     }
 }
 
-fn cmd(a: &mut App, line: &str) {
+pub(crate) fn cmd(a: &mut App, line: &str) {
     press(a, KeyCode::Char('e'), KeyModifiers::CONTROL);
     type_str(a, line);
     key(a, KeyCode::Enter);
 }
 
-fn screen(a: &mut App, w: u16, h: u16) -> Vec<String> {
+pub(crate) fn screen(a: &mut App, w: u16, h: u16) -> Vec<String> {
     let mut t = Terminal::new(TestBackend::new(w, h)).unwrap();
     t.draw(|f| a.render(f)).unwrap();
     let buf = t.backend().buffer();
@@ -66,7 +66,7 @@ fn screen(a: &mut App, w: u16, h: u16) -> Vec<String> {
         .collect()
 }
 
-fn click(a: &mut App, x: u16, y: u16) {
+pub(crate) fn click(a: &mut App, x: u16, y: u16) {
     let ev = |kind| MouseEvent {
         kind,
         column: x,

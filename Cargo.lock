@@ -2101,6 +2101,7 @@ dependencies = [
  "minisign-verify",
  "mlua",
  "png",
+ "proptest",
  "pulldown-cmark",
  "ratatui",
  "resvg",

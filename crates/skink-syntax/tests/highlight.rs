@@ -720,6 +720,17 @@ fn markdown_code_fences_and_inline_markup_are_injected() {
 }
 
 #[test]
+#[cfg(all(feature = "markdown", feature = "rust"))]
+fn a_view_ending_on_a_fence_line_does_not_reach_into_its_body() {
+    // Found by the UI soak (a 1-row window): the fence's injection match
+    // was in view, its body below the range, and the range math overflowed.
+    let text = "```rust\nfn main() {}\n```\n";
+    let mut h = Highlighter::new(Lang::Markdown);
+    h.update(text);
+    assert_eq!(h.highlights(text, 0, 1).len(), 1);
+}
+
+#[test]
 #[cfg(all(feature = "html", feature = "javascript"))]
 fn html_script_is_highlighted_as_javascript() {
     expect(

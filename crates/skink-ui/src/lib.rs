@@ -2137,4 +2137,6 @@ mod script;
 #[cfg(test)]
 mod script_tests;
 #[cfg(test)]
+mod soak_tests;
+#[cfg(test)]
 mod tests;

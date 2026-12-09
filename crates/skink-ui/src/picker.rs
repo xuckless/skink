@@ -611,6 +611,13 @@ impl Picker {
         self.rerank();
     }
 
+    /// Pasted text: ranked once, not once per character (a long paste
+    /// froze the editor).
+    pub fn type_str(&mut self, s: &str) {
+        self.input.extend(s.chars().filter(|c| !c.is_control()));
+        self.rerank();
+    }
+
     pub fn clear(&mut self) {
         self.input.clear();
         self.rerank();

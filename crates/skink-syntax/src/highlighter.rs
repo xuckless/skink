@@ -615,6 +615,10 @@ impl Highlighter {
             if let (Some(name), Some(r)) = (name, range)
                 && let Some(lang) = Lang::from_name(name.trim())
                 && r.start < r.end
+                // A match can reach past the range (a fence's language in
+                // view, its body below it).
+                && r.start < end
+                && start < r.end
             {
                 jobs.push((lang, r.start, r.end));
             }

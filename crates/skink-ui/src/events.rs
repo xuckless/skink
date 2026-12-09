@@ -126,9 +126,7 @@ impl App {
             return;
         }
         if let Overlay::Picker(p) = &mut self.overlay {
-            s.chars()
-                .filter(|c| !c.is_control())
-                .for_each(|c| p.type_char(c));
+            p.type_str(s);
         } else if let Overlay::Prompt(p) = &mut self.overlay {
             p.insert(&s.replace(['\n', '\r'], " "));
         } else if self.focus() == Focus::Tree {

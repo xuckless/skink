@@ -52,6 +52,7 @@ signal-hook = { version = "0.3.18", default-features = false, features = ["itera
 svg-preview = ["dep:resvg"]
 
 [dev-dependencies]
+proptest = { version = "1", default-features = false, features = ["std"] }
 serde_json = "1.0.154"
 
 [lints]
