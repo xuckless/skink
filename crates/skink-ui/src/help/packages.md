@@ -9,14 +9,14 @@ Opening a file with no grammar offers the package for it: press Alt-Enter or cli
 | `:install kotlin` | `skink --install kotlin` | a verified package by name |
 | `:install .` | `skink --install .` | what this project needs (asks first; `-y` yes) |
 | `:uninstall NAME` | `skink --uninstall NAME` | remove everything it placed |
-| `:packages` | | the catalog: browse and install |
+| `:packages` | | the Plugins page: browse and install |
 | `:packages list` | `skink --list` | what is installed |
 | in the catalog | `skink --search TEXT` | find packages |
 | in the catalog | `skink --update-packages` | update them |
 
 ## The catalog
 
-`:packages` lists what is installed, what this project could use, and everything in the package index. Type to search.
+`:packages` (File › Plugins) is the Plugins page: what is installed, what this project could use, and everything in the package index, two lines a plugin, with the selected one's details beside the list. Type to search. A card's Install (or Update) button installs it in one click; the details have Update, Turn off or on, and Remove.
 
 | Key | Does |
 |---|---|

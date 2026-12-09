@@ -35,6 +35,7 @@ mod gitui;
 mod handoff;
 mod help;
 mod hints;
+mod hub;
 mod icons;
 mod inline;
 mod input;
@@ -250,9 +251,12 @@ enum Tab {
 /// Screen regions from the last frame, for mouse hit-testing.
 #[derive(Default, Clone, Copy)]
 struct Areas {
-    /// The menu bar row (zero high unless `"menubar"` is on).
+    /// The menu bar at the left of the tab bar (zero wide unless `"menubar"`
+    /// is on).
     menu: Rect,
     top: Rect,
+    /// The page titles over Settings / Plugins / Keys / Themes.
+    pages: Rect,
     tree: Rect,
     main: Rect,
     status: Rect,

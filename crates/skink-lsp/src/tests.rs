@@ -1337,6 +1337,45 @@ fn settings_add_servers_next_to_the_built_in_one() {
 }
 
 #[test]
+fn a_server_beside_others_joins_every_language_with_its_extensions() {
+    use crate::registry::{Override, default_languages, merge_overrides};
+    let beside = Override::Beside {
+        name: "tailwind".into(),
+        argv: vec!["tailwindcss-language-server".into(), "--stdio".into()],
+        extensions: vec!["tsx".into(), ".css".into()],
+        env: vec![],
+    };
+    let css = Override::Server {
+        argv: vec!["vscode-css-language-server".into()],
+        extensions: vec!["css".into()],
+        root_markers: vec![],
+        init_options: None,
+        env: vec![],
+    };
+    // Listed before the package that adds CSS: it still joins it.
+    let langs = merge_overrides(
+        default_languages(),
+        &[("tailwind".into(), beside), ("css".into(), css)],
+    );
+    assert!(langs.iter().all(|l| l.id != "tailwind"), "not a language");
+    let ts = langs.iter().find(|l| l.id == "typescript").unwrap();
+    assert_eq!(
+        ts.servers[0].program, "typescript-language-server",
+        "own kept"
+    );
+    assert_eq!(ts.also[0][0].program, "tailwindcss-language-server");
+    let css = langs.iter().find(|l| l.id == "css").unwrap();
+    assert_eq!(css.servers[0].program, "vscode-css-language-server");
+    assert_eq!(css.also.len(), 1);
+    let rust = langs.iter().find(|l| l.id == "rust").unwrap();
+    assert!(rust.also.is_empty());
+    // One process for both languages: the same registry key.
+    let reg = crate::registry::ServerRegistry::with_languages(std::env::temp_dir(), langs);
+    assert_eq!(reg.server_count(std::path::Path::new("/p/a.tsx")), 2);
+    assert_eq!(reg.server_count(std::path::Path::new("/p/a.css")), 2);
+}
+
+#[test]
 fn highlights_tokens_and_colors_are_read_in_chars() {
     let path = file("marks.rs");
     let caps = json!({"semanticTokensProvider": {"legend": {

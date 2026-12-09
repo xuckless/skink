@@ -74,6 +74,15 @@ pub enum Override {
         init_options: Option<serde_json::Value>,
         env: Vec<(String, String)>,
     },
+    /// A server beside the own servers of every language with one of these
+    /// extensions (a package's `[[lsp]] beside = true`), one process per
+    /// root for all of them; it never replaces a server.
+    Beside {
+        name: String,
+        argv: Vec<String>,
+        extensions: Vec<String>,
+        env: Vec<(String, String)>,
+    },
 }
 
 /// Settings names for the built-in groups (`"lsp.javascript"` is the
@@ -92,11 +101,54 @@ fn canonical_id(name: &str) -> String {
 
 /// The built-in languages with the user's overrides applied, in order.
 /// Unknown names add a language.
-pub fn merge_overrides(
-    mut langs: Vec<Language>,
-    overrides: &[(String, Override)],
-) -> Vec<Language> {
-    for (name, ov) in overrides {
+pub fn merge_overrides(langs: Vec<Language>, overrides: &[(String, Override)]) -> Vec<Language> {
+    // Servers beside others go last: they join the languages the other
+    // overrides added too.
+    let (beside, own): (Vec<_>, Vec<_>) = overrides
+        .iter()
+        .partition(|(_, ov)| matches!(ov, Override::Beside { .. }));
+    let mut langs = merge_own(langs, &own);
+    for (_, ov) in beside {
+        let Override::Beside {
+            name,
+            argv,
+            extensions,
+            env,
+        } = ov
+        else {
+            continue;
+        };
+        let Some((program, args)) = argv.split_first() else {
+            continue;
+        };
+        let spec = ServerSpec {
+            program: program.clone(),
+            args: args.to_vec(),
+            env: env.clone(),
+            shared: Some(name.clone()),
+            ..ServerSpec::default()
+        };
+        for l in &mut langs {
+            let serves = l.extensions.iter().any(|(e, _)| {
+                extensions
+                    .iter()
+                    .any(|x| x.trim_start_matches('.').eq_ignore_ascii_case(e))
+            });
+            let has = l
+                .also
+                .iter()
+                .flatten()
+                .any(|s| s.shared.as_ref() == Some(name));
+            if serves && !has && l.source != Source::Disabled {
+                l.also.push(vec![spec.clone()]);
+            }
+        }
+    }
+    langs
+}
+
+fn merge_own(mut langs: Vec<Language>, overrides: &[&(String, Override)]) -> Vec<Language> {
+    for (name, ov) in overrides.iter().map(|o| (&o.0, &o.1)) {
         let id = canonical_id(name);
         let at = langs.iter().position(|l| l.id == id);
         let entries: Vec<&Override> = match ov {
@@ -108,7 +160,7 @@ pub fn merge_overrides(
                 }
                 continue;
             }
-            Override::BuiltIn => continue,
+            Override::BuiltIn | Override::Beside { .. } => continue,
             Override::Many(list) => list.iter().collect(),
             server @ Override::Server { .. } => vec![server],
         };
@@ -166,7 +218,8 @@ pub fn merge_overrides(
                         l.workspace_marker = None;
                     }
                 }
-                Override::BuiltIn | Override::Off | Override::Many(_) => {}
+                Override::BuiltIn | Override::Off | Override::Many(_) | Override::Beside { .. } => {
+                }
             }
         }
         if slots.is_empty() {
@@ -550,9 +603,10 @@ impl ServerRegistry {
     fn slot_key(&self, path: &Path, slot: usize) -> Option<(&Language, Key, &[ServerSpec])> {
         let (lang, _) = self.language_for(path)?;
         let candidates = Self::slots(lang).nth(slot)?;
-        let id = match slot {
-            0 => lang.id.clone(),
-            n => format!("{}#{n}", lang.id),
+        let id = match (slot, candidates.first().and_then(|s| s.shared.as_ref())) {
+            (_, Some(name)) => format!("+{name}"),
+            (0, None) => lang.id.clone(),
+            (n, None) => format!("{}#{n}", lang.id),
         };
         Some((lang, (id, self.root_for(lang, path)), candidates))
     }

@@ -201,6 +201,8 @@ pub enum Edit {
 
 pub struct SettingsScreen {
     rows: Vec<Row>,
+    /// Every setting, or (the Themes page) the appearance ones.
+    pub section: Section,
     pub filter: String,
     /// Indices into `rows` that match the filter, in display order.
     shown: Vec<usize>,
@@ -213,6 +215,23 @@ pub struct SettingsScreen {
     /// From the last frame, for the mouse: (screen row, index into `shown`).
     hits: Vec<(u16, usize)>,
     area: Rect,
+}
+
+/// Which settings the screen lists.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Section {
+    All,
+    /// The Themes page: the theme (live preview) and the other looks.
+    Looks,
+}
+
+impl Section {
+    fn has(self, r: &Row) -> bool {
+        match self {
+            Section::All => true,
+            Section::Looks => r.group == "Appearance",
+        }
+    }
 }
 
 /// A settings file's top-level keys (`[lang]` sections left out).
@@ -263,9 +282,10 @@ pub fn build_rows(user: Option<&str>, project: Option<&str>) -> Vec<Row> {
 }
 
 impl SettingsScreen {
-    pub fn new(rows: Vec<Row>, scope: Scope) -> Self {
+    pub fn new(rows: Vec<Row>, scope: Scope, section: Section) -> Self {
         let mut s = Self {
             rows,
+            section,
             filter: String::new(),
             shown: Vec::new(),
             selected: 0,
@@ -299,7 +319,7 @@ impl SettingsScreen {
             .map(str::to_owned)
             .collect();
         self.shown = (0..self.rows.len())
-            .filter(|&i| self.rows[i].matches(&words))
+            .filter(|&i| self.section.has(&self.rows[i]) && self.rows[i].matches(&words))
             .collect();
         self.selected = self.selected.min(self.shown.len().saturating_sub(1));
     }
@@ -368,11 +388,15 @@ impl App {
 
     /// `:settings`: the settings screen.
     pub(crate) fn open_settings_screen(&mut self, select: Option<&str>) {
+        self.open_settings_section(Section::All, select);
+    }
+
+    pub(crate) fn open_settings_section(&mut self, section: Section, select: Option<&str>) {
         if self.config_dir.is_none() {
             self.doc.editor.message = Some("No config directory (set SKINK_CONFIG_DIR)".into());
             return;
         }
-        let mut s = SettingsScreen::new(self.settings_rows(), Scope::User);
+        let mut s = SettingsScreen::new(self.settings_rows(), Scope::User, section);
         if let Some(k) = select
             && !s.select_key(k)
         {

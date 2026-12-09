@@ -362,7 +362,7 @@ fn several_terminal_tabs_keep_their_own_titles() {
     )
     .unwrap();
     for i in 1..=2 {
-        let _ = screen(&mut a, 100, 10);
+        let _ = screen(&mut a, 150, 10);
         let want = if i == 1 {
             "first-title"
         } else {
@@ -376,10 +376,10 @@ fn several_terminal_tabs_keep_their_own_titles() {
             .wait_for(std::time::Duration::from_secs(5), |s| s.title == want);
         assert!(ok, "{want}");
     }
-    let s = screen(&mut a, 100, 10);
+    let s = screen(&mut a, 150, 10);
     assert!(s[0].contains("second-title"), "{s:?}");
     a.switch_to(1);
-    let s = screen(&mut a, 100, 10);
+    let s = screen(&mut a, 150, 10);
     assert!(
         s[0].contains("first-title") && s[0].contains("second-title"),
         "{s:?}"

@@ -156,6 +156,12 @@ impl App {
         if matches!(self.overlay, Overlay::Prompt(_)) {
             return self.prompt_key(ev);
         }
+        // Page switching, but not while the key editor waits for a key.
+        let capturing =
+            matches!(&self.overlay, Overlay::Keys(k) if k.mode != crate::keyed::Mode::Browse);
+        if !capturing && self.page_key(ev) {
+            return;
+        }
         match self.overlay {
             Overlay::Settings(_) => return self.settings_screen_key(ev),
             Overlay::Keys(_) => return self.key_editor_key(ev),
@@ -657,6 +663,9 @@ impl App {
     // ---- mouse ---------------------------------------------------------------
 
     pub fn handle_mouse(&mut self, m: MouseEvent) {
+        if self.page().is_some() && self.page_mouse(m) {
+            return;
+        }
         match self.overlay {
             Overlay::Picker(_) => return, // modal
             Overlay::Settings(_) => return self.settings_screen_mouse(m),

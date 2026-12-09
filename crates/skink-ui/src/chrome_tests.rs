@@ -131,7 +131,7 @@ fn the_settings_screen_changes_settings_in_place_and_keeps_comments() {
     key(&mut a, KeyCode::Esc); // clears the search
     type_str(&mut a, "menubar");
     key(&mut a, KeyCode::Enter);
-    assert!(a.settings.menubar);
+    assert!(!a.settings.menubar);
     // A list: keymap goes to vscode.
     key(&mut a, KeyCode::Esc);
     type_str(&mut a, "keymap");
@@ -289,42 +289,106 @@ fn the_key_editor_rebinds_unbinds_and_resets() {
 }
 
 #[test]
-fn f10_opens_the_menus_and_the_menubar_setting_costs_a_row_only_when_on() {
+fn the_menu_bar_shares_the_tab_row_has_submenus_and_folds_when_narrow() {
     let d = temp("menu");
     let mut a = app(&d);
     a.load_user_config();
     let s = screen(&mut a, 100, 20);
-    assert!(!s[0].contains("Selection"), "no bar by default: {s:#?}");
+    assert!(
+        s[0].contains("File") && s[0].contains("Help") && s[0].contains("scratch"),
+        "titles and tabs on one row: {s:#?}"
+    );
     key(&mut a, KeyCode::F(10));
     assert!(matches!(a.overlay, Overlay::Menu(_)));
     let s = screen(&mut a, 100, 20);
     assert!(
-        s[0].contains("File") && s[0].contains("Selection"),
-        "{s:#?}"
-    );
-    assert!(
         s.iter().any(|l| l.contains("Save") && l.contains("Ctrl-S")),
         "{s:#?}"
     );
-    // Edit > ... > Select all, by keys.
+    // Edit > Case > Upper case, by keys.
+    a.doc.editor.insert_text("abc");
+    a.doc.editor.select_all();
     key(&mut a, KeyCode::Right);
+    for _ in 0..3 {
+        type_str(&mut a, "c"); // Cut, Copy, Case
+    }
     key(&mut a, KeyCode::Right);
-    key(&mut a, KeyCode::Enter); // Selection > Select all
-    assert!(matches!(a.overlay, Overlay::None));
-    assert!(a.doc.editor.selection().is_some(), "ran the entry");
-    // The bar on: its own row above the tabs, and a click opens a menu.
-    std::fs::create_dir_all(d.join("cfg")).unwrap();
-    std::fs::write(d.join("cfg/settings.json"), "{\"menubar\": true}").unwrap();
-    a.load_user_config();
     let s = screen(&mut a, 100, 20);
-    assert!(s[0].contains("File") && s[0].contains("Help"), "{s:#?}");
-    assert!(!s[1].contains("Selection"), "tabs below: {s:#?}");
-    let (x0, _, _) = menu::titles(0)[0];
+    assert!(
+        s.iter().any(|l| l.contains("Title case")),
+        "submenu open: {s:#?}"
+    );
+    key(&mut a, KeyCode::Enter);
+    assert!(matches!(a.overlay, Overlay::None));
+    assert_eq!(a.doc.editor.buffer.text(), "ABCONE\nTWO\n", "upper-cased");
+    // A click on a title opens it; a click on an entry runs it.
+    let (x0, _, _) = menu::Bar::Full.titles(0)[0];
     click(&mut a, x0 + 1, 0);
     assert!(matches!(&a.overlay, Overlay::Menu(m) if m.menu == 0));
     let s = screen(&mut a, 100, 20);
     let row = s.iter().position(|l| l.contains("Quick open")).unwrap() as u16;
-    click(&mut a, x0 + 2, row);
+    click(&mut a, x0 + 3, row);
     assert!(matches!(a.overlay, Overlay::Picker(_)), "Quick open ran");
+    key(&mut a, KeyCode::Esc);
+    // Narrow: one ≡ menu with the others inside.
+    let s = screen(&mut a, 60, 20);
+    assert!(
+        s[0].contains('\u{2261}') && !s[0].contains("Selection"),
+        "{s:#?}"
+    );
+    key(&mut a, KeyCode::F(10));
+    let s = screen(&mut a, 60, 20);
+    assert!(s.iter().any(|l| l.contains("Selection")), "{s:#?}");
+    key(&mut a, KeyCode::Esc);
+    // Off: the tabs have the whole row; F10 still opens the menus.
+    std::fs::create_dir_all(d.join("cfg")).unwrap();
+    std::fs::write(d.join("cfg/settings.json"), "{\"menubar\": false}").unwrap();
+    a.load_user_config();
+    let s = screen(&mut a, 100, 20);
+    assert!(!s[0].contains("Help"), "{s:#?}");
+    key(&mut a, KeyCode::F(10));
+    let s = screen(&mut a, 100, 20);
+    assert!(s[0].contains("Help"), "{s:#?}");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn settings_plugins_keys_and_themes_are_pages_of_one_screen() {
+    let d = temp("pages");
+    std::fs::create_dir_all(d.join("cfg")).unwrap();
+    let mut a = app(&d);
+    a.load_user_config();
+    cmd(&mut a, "settings");
+    let s = screen(&mut a, 120, 30);
+    let strip = s
+        .iter()
+        .position(|l| l.contains("Plugins") && l.contains("Themes"));
+    let strip = strip.expect("page titles") as u16;
+    // Ctrl-PageDown: the plugin store, a card with its button and the
+    // details beside the list.
+    press(&mut a, KeyCode::PageDown, KeyModifiers::CONTROL);
+    assert!(matches!(a.overlay, Overlay::Packages(_)));
+    type_str(&mut a, "tailwind");
+    let s = screen(&mut a, 120, 30);
+    let card = s.iter().find(|l| l.contains("▸ tailwind")).expect("card");
+    assert!(card.contains("Install"), "{s:#?}");
+    assert!(
+        s.iter().any(|l| l.contains("Not installed")) && s.iter().any(|l| l.contains("verified")),
+        "details: {s:#?}"
+    );
+    // Alt-3: keys; a click on a title: that page.
+    press(&mut a, KeyCode::Char('3'), KeyModifiers::ALT);
+    assert!(matches!(a.overlay, Overlay::Keys(_)));
+    let s = screen(&mut a, 120, 30);
+    let x = s[strip as usize].find("Themes").unwrap() as u16;
+    click(&mut a, x + 1, strip);
+    assert!(matches!(a.page(), Some(crate::hub::Page::Themes)));
+    let s = screen(&mut a, 120, 30);
+    assert!(s.iter().any(|l| l.contains("colorscheme")), "{s:#?}");
+    assert!(
+        !s.iter().any(|l| l.contains("tabsize")),
+        "looks only: {s:#?}"
+    );
+    key(&mut a, KeyCode::Esc);
     let _ = std::fs::remove_dir_all(&d);
 }

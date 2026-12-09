@@ -57,6 +57,9 @@ pub struct ServerSpec {
     pub settings: Option<Value>,
     /// Handshake budget (default 30 s).
     pub init_timeout: Option<Duration>,
+    /// A server beside several languages' own (Tailwind for HTML, CSS and
+    /// JSX): this name keys its one process per root, for all of them.
+    pub shared: Option<String>,
 }
 
 impl ServerSpec {

@@ -497,7 +497,7 @@ impl App {
         match c.list.key(ev) {
             DropKey::Run(run) => self.run_menu_entry(run),
             DropKey::Close => self.set_overlay(Overlay::None),
-            DropKey::Used | DropKey::Other => {}
+            DropKey::Open(_) | DropKey::Used | DropKey::Other => {}
         }
     }
 

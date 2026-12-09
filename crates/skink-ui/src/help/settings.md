@@ -10,6 +10,8 @@
 | `:bindings` | bindings.json as text |
 | `:reload` | apply the files again, and reload installed packages |
 
+Settings, Plugins (`:packages`), Keys and Themes are pages of one screen: a click on a title at the top, Ctrl-PageUp / Ctrl-PageDown or Alt-1 to Alt-4 switch between them. Themes lists the theme (with a live preview) and the other looks.
+
 ## Setup check
 
 `:setup` (or `skink --doctor` in a shell) checks full colour, the keyboard protocol, the icon font, the clipboard, git, the default editor, language servers for this project and AI agents. In `:setup`, Enter on a line fixes it: it installs the package, runs the shown command in a terminal tab, or copies the lines for your config file.
@@ -50,7 +52,7 @@ A key that already does something asks first and says what it replaces. So does 
 
 ## The menu bar
 
-F10 opens the menus (File, Edit, Selection, View, Go, Code, Git, Terminal, Help); arrows move, Enter runs, a letter jumps, Esc closes. Every entry shows its key. `"menubar": true` keeps the bar above the tabs, where a click opens a menu. In a terminal tab F10 stays the program's (htop and mc quit with it).
+The menus (File, Edit, Selection, View, Go, Code, AI, Git, Run, Help) sit at the left of the tab bar, so they take no row of their own; a click opens one. In a narrow window they fold into one `≡` menu. Entries with `›` open a submenu (Edit › Case, View › Splits, Git › Remote...). F10 opens the menus too; arrows move (Right opens a submenu, Left closes it), Enter runs, a letter jumps, Esc closes. Every entry shows its key. `"menubar": false` gives the tabs the whole row; F10 still works. In a terminal tab F10 stays the program's (htop and mc quit with it).
 
 ## The files
 

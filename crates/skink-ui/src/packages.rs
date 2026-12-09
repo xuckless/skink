@@ -67,6 +67,18 @@ pub struct LspDef {
     pub command: Vec<String>,
     pub extensions: Vec<String>,
     pub root_markers: Vec<String>,
+    pub role: LspRole,
+}
+
+/// Whether a package's server is a language's own or one beside others.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum LspRole {
+    /// The language's server (`language` names it; replaces the built-in).
+    #[default]
+    Own,
+    /// `beside = true`: also serves files of these extensions in whatever
+    /// language has them, next to their own server (Tailwind, Emmet).
+    Beside,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -178,6 +190,10 @@ impl Manifest {
                     command: texts(l, "command"),
                     extensions: texts(l, "extensions"),
                     root_markers: texts(l, "root-markers"),
+                    role: match l["beside"].as_bool() {
+                        Some(true) => LspRole::Beside,
+                        _ => LspRole::Own,
+                    },
                 })
                 .collect(),
             tools: tables(&v, "tool")
@@ -1528,19 +1544,26 @@ impl Store {
                 {
                     argv[0] = full.display().to_string();
                 }
-                a.lsp.push((
-                    l.language,
-                    skink_lsp::Override::Server {
+                let env = path_var
+                    .iter()
+                    .map(|v| ("PATH".to_owned(), v.clone()))
+                    .collect();
+                let server = match l.role {
+                    LspRole::Own => skink_lsp::Override::Server {
                         argv,
                         extensions: l.extensions,
                         root_markers: l.root_markers,
                         init_options: None,
-                        env: path_var
-                            .iter()
-                            .map(|v| ("PATH".to_owned(), v.clone()))
-                            .collect(),
+                        env,
                     },
-                ));
+                    LspRole::Beside => skink_lsp::Override::Beside {
+                        name: l.language.clone(),
+                        argv,
+                        extensions: l.extensions,
+                        env,
+                    },
+                };
+                a.lsp.push((l.language, server));
             }
             for t in &m.themes {
                 if let Some(d) = dir.join(t).parent()

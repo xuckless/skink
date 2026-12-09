@@ -132,8 +132,9 @@ pub const DEFAULT_SETTINGS: &str = r#"{
     // terminals, tasks and language servers (.envrc and mise ask first).
     "projectenv": true,
     "macoptionisalt": "auto",
-    // A menu bar along the top (F10 opens the menus either way).
-    "menubar": false,
+    // Menus (File, Edit, ...) at the left of the tab bar (F10 opens them
+    // either way).
+    "menubar": true,
     // A row at the bottom with the most useful keys right now.
     "hints": true,
     // Show the colours written in style sheets and config files.
@@ -534,7 +535,7 @@ impl Default for Settings {
             autosave: AutoSave::Off,
             rulers: Vec::new(),
             sticky_scroll: true,
-            menubar: false,
+            menubar: true,
             hints: true,
             ghost_text: "off".into(),
             color_swatches: true,
