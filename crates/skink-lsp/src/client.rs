@@ -437,7 +437,7 @@ impl LspClient {
             diagnostics: Mutex::new(HashMap::new()),
             caps: OnceLock::new(),
             sink,
-            settings: spec.settings.clone(),
+            settings: spec.settings.as_ref().map(|v| with_root(v, root_uri)),
             root_uri: root_uri.to_string(),
             child: Mutex::new(child),
             timeout_ms: AtomicU64::new(DEFAULT_REQUEST_TIMEOUT.as_millis() as u64),
@@ -481,7 +481,7 @@ impl LspClient {
             "rootUri": self.sh.root_uri,
             "workspaceFolders": self.sh.workspace_folders(),
             "capabilities": client_capabilities(),
-            "initializationOptions": spec.init_options,
+            "initializationOptions": spec.init_options.as_ref().map(|v| with_root(v, &self.sh.root_uri)),
         });
         let result = self
             .request_raw("initialize", params)?
@@ -1301,6 +1301,24 @@ fn handle_request(sh: &Arc<Shared>, method: &str, id: Value, params: Value) {
 }
 
 /// `settings["a"]["b"]` for section `"a.b"`; whole object for no section.
+/// `value` with `${root}` in its strings replaced by the project folder
+/// (a package's options can name files inside it: `typescript.tsdk`).
+fn with_root(value: &Value, root_uri: &str) -> Value {
+    let root = crate::uri::uri_to_path(root_uri)
+        .map(|p| p.display().to_string())
+        .unwrap_or_default();
+    match value {
+        Value::String(s) => Value::String(s.replace("${root}", &root)),
+        Value::Array(a) => Value::Array(a.iter().map(|v| with_root(v, root_uri)).collect()),
+        Value::Object(o) => Value::Object(
+            o.iter()
+                .map(|(k, v)| (k.clone(), with_root(v, root_uri)))
+                .collect(),
+        ),
+        other => other.clone(),
+    }
+}
+
 fn config_lookup(settings: Option<&Value>, section: Option<&str>) -> Value {
     let Some(mut cur) = settings else {
         return Value::Null;

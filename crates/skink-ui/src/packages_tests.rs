@@ -55,6 +55,8 @@ extensions = ["skt"]
 language = "skinktest"
 command = ["sktls", "--stdio"]
 extensions = ["skt"]
+[lsp.init]
+typescript = {{ tsdk = "${{root}}/node_modules/typescript/lib" }}
 
 [[theme]]
 path = "themes/pkgtheme.json"
@@ -319,9 +321,19 @@ files = ["*.ttf"]
     let a = s.active();
     // The server the package downloads runs from its tool folder, and the
     // folder is on the server's PATH.
-    let skink_lsp::Override::Server { argv, env, .. } = &a.lsp[0].1 else {
+    let skink_lsp::Override::Server {
+        argv,
+        env,
+        init_options,
+        ..
+    } = &a.lsp[0].1
+    else {
         panic!("expected a server");
     };
+    assert_eq!(
+        init_options.as_ref().unwrap()["typescript"]["tsdk"],
+        "${root}/node_modules/typescript/lib"
+    );
     assert_eq!(
         Path::new(&argv[0]),
         s.data.join("tools/skinktest/sktls").join(tool_file)

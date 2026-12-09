@@ -72,6 +72,8 @@ pub enum Override {
         /// Replaces the root markers when non-empty.
         root_markers: Vec<String>,
         init_options: Option<serde_json::Value>,
+        /// Answers for `workspace/configuration`.
+        settings: Option<serde_json::Value>,
         env: Vec<(String, String)>,
     },
     /// A server beside the own servers of every language with one of these
@@ -81,6 +83,8 @@ pub enum Override {
         name: String,
         argv: Vec<String>,
         extensions: Vec<String>,
+        init_options: Option<serde_json::Value>,
+        settings: Option<serde_json::Value>,
         env: Vec<(String, String)>,
     },
 }
@@ -113,6 +117,8 @@ pub fn merge_overrides(langs: Vec<Language>, overrides: &[(String, Override)]) -
             name,
             argv,
             extensions,
+            init_options,
+            settings,
             env,
         } = ov
         else {
@@ -125,6 +131,8 @@ pub fn merge_overrides(langs: Vec<Language>, overrides: &[(String, Override)]) -
             program: program.clone(),
             args: args.to_vec(),
             env: env.clone(),
+            init_options: init_options.clone(),
+            settings: settings.clone(),
             shared: Some(name.clone()),
             ..ServerSpec::default()
         };
@@ -187,6 +195,7 @@ fn merge_own(mut langs: Vec<Language>, overrides: &[&(String, Override)]) -> Vec
                     extensions,
                     root_markers,
                     init_options,
+                    settings,
                     env,
                 } => {
                     let Some((program, args)) = argv.split_first() else {
@@ -197,6 +206,7 @@ fn merge_own(mut langs: Vec<Language>, overrides: &[&(String, Override)]) -> Vec
                         args: args.to_vec(),
                         env: env.clone(),
                         init_options: init_options.clone(),
+                        settings: settings.clone(),
                         ..ServerSpec::default()
                     }]);
                     let lang_id = l
@@ -1010,6 +1020,7 @@ mod tests {
             extensions: exts.iter().map(|s| s.to_string()).collect(),
             root_markers: vec![],
             init_options: None,
+            settings: None,
             env: vec![],
         };
         let langs = merge_overrides(

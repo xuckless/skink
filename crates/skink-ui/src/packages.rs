@@ -68,6 +68,11 @@ pub struct LspDef {
     pub extensions: Vec<String>,
     pub root_markers: Vec<String>,
     pub role: LspRole,
+    /// `[lsp.init]`: `initializationOptions`; `${root}` in a string is the
+    /// project folder (Vue and Astro want `typescript.tsdk` there).
+    pub init: Option<serde_json::Value>,
+    /// `[lsp.settings]`: answers for `workspace/configuration`.
+    pub settings: Option<serde_json::Value>,
 }
 
 /// Whether a package's server is a language's own or one beside others.
@@ -194,6 +199,8 @@ impl Manifest {
                         Some(true) => LspRole::Beside,
                         _ => LspRole::Own,
                     },
+                    init: l.get("init").filter(|v| v.is_object()).cloned(),
+                    settings: l.get("settings").filter(|v| v.is_object()).cloned(),
                 })
                 .collect(),
             tools: tables(&v, "tool")
@@ -1553,13 +1560,16 @@ impl Store {
                         argv,
                         extensions: l.extensions,
                         root_markers: l.root_markers,
-                        init_options: None,
+                        init_options: l.init,
+                        settings: l.settings,
                         env,
                     },
                     LspRole::Beside => skink_lsp::Override::Beside {
                         name: l.language.clone(),
                         argv,
                         extensions: l.extensions,
+                        init_options: l.init,
+                        settings: l.settings,
                         env,
                     },
                 };

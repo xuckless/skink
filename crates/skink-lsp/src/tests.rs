@@ -45,7 +45,7 @@ fn is_response(id: Value) -> impl Fn(&Value) -> bool {
 #[test]
 fn handshake_sends_valid_initialize_then_initialized() {
     let spec = ServerSpec {
-        init_options: Some(json!({"opt": 1})),
+        init_options: Some(json!({"opt": 1, "tsdk": "${root}/node_modules/typescript/lib"})),
         ..ServerSpec::default()
     };
     let h = harness_with(spec, json!({"hoverProvider": true}), silent);
@@ -60,7 +60,12 @@ fn handshake_sends_valid_initialize_then_initialized() {
         init["params"]["workspaceFolders"][0]["name"],
         "skink-test-root"
     );
-    assert_eq!(init["params"]["initializationOptions"], json!({"opt": 1}));
+    let root = crate::uri::uri_to_path(ROOT).unwrap();
+    assert_eq!(
+        init["params"]["initializationOptions"],
+        json!({"opt": 1, "tsdk": format!("{}/node_modules/typescript/lib", root.display())}),
+        "${{root}} is the project folder"
+    );
     assert_eq!(init["params"]["clientInfo"]["name"], "skink");
     assert_eq!(init["params"]["processId"], std::process::id());
     assert_eq!(
@@ -1307,6 +1312,7 @@ fn settings_add_servers_next_to_the_built_in_one() {
         extensions: vec![],
         root_markers: vec![],
         init_options: None,
+        settings: None,
         env: vec![],
     };
     let langs = merge_overrides(
@@ -1343,6 +1349,8 @@ fn a_server_beside_others_joins_every_language_with_its_extensions() {
         name: "tailwind".into(),
         argv: vec!["tailwindcss-language-server".into(), "--stdio".into()],
         extensions: vec!["tsx".into(), ".css".into()],
+        init_options: None,
+        settings: None,
         env: vec![],
     };
     let css = Override::Server {
@@ -1350,6 +1358,7 @@ fn a_server_beside_others_joins_every_language_with_its_extensions() {
         extensions: vec!["css".into()],
         root_markers: vec![],
         init_options: None,
+        settings: None,
         env: vec![],
     };
     // Listed before the package that adds CSS: it still joins it.

@@ -1402,6 +1402,7 @@ impl App {
                     extensions: extensions.clone(),
                     root_markers: root_markers.clone(),
                     init_options: init_options.clone(),
+                    settings: None,
                     env: env.clone(),
                 },
             }
