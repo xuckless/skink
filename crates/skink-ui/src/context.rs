@@ -56,6 +56,8 @@ pub enum When {
     OnDisk,
     /// A language server has the file.
     Server,
+    /// The project has a virtualenv, .envrc or mise config.
+    Env,
     /// A language server has the file and the cursor is on a name.
     Symbol,
     /// The terminal's shell marks its prompts (OSC 133).
@@ -247,6 +249,8 @@ pub static CONTEXT_MENUS: &[(&str, &[Entry])] = &[
             e("Language server status", ":lsp"),
             e("Restart language server", ":lsp restart"),
             e("Language server log", ":lsp log"),
+            SEP,
+            w(When::Env, "Project environment", ":env"),
         ],
     ),
     (
@@ -327,6 +331,7 @@ impl App {
             When::Fold => self.doc.editor.fold_range_at(line).is_some(),
             When::OnDisk => self.doc.canon.is_some(),
             When::Server => self.lsp_path().is_some(),
+            When::Env => self.penv.badge().is_some(),
             When::Symbol => self.lsp_path().is_some() && !self.word_at_cursor().is_empty(),
             When::Prompts => self
                 .active_term()

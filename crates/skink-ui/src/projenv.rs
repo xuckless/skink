@@ -77,6 +77,16 @@ pub(crate) enum Tools {
     Failed(String),
 }
 
+/// How the status line shows the environment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum EnvState {
+    Active,
+    Loading,
+    /// Waiting for trust, or the user said no.
+    NotLoaded,
+    Failed,
+}
+
 /// The project environment, for the life of the process.
 #[derive(Debug, Default)]
 pub(crate) enum ProjectEnv {
@@ -260,6 +270,31 @@ impl ProjectEnv {
             ProjectEnv::Known { found, .. } => venv_vars(found, std::env::var_os("PATH")),
             ProjectEnv::Unknown | ProjectEnv::Off => Vec::new(),
         }
+    }
+
+    /// The status line's word for it (`venv`, `direnv`, `venv+mise`) and
+    /// how it is doing; `None` when the project has nothing.
+    pub(crate) fn badge(&self) -> Option<(String, EnvState)> {
+        let ProjectEnv::Known { found, tools } = self else {
+            return None;
+        };
+        let names: Vec<&str> = found
+            .venv
+            .first()
+            .map(|_| "venv")
+            .into_iter()
+            .chain(found.files.iter().map(EnvFile::tool))
+            .collect();
+        if names.is_empty() {
+            return None;
+        }
+        let state = match tools {
+            Tools::NotNeeded | Tools::Loaded(_) => EnvState::Active,
+            Tools::Loading { .. } => EnvState::Loading,
+            Tools::AwaitingTrust | Tools::Declined => EnvState::NotLoaded,
+            Tools::Failed(_) => EnvState::Failed,
+        };
+        Some((names.join("+"), state))
     }
 
     /// One line for `:env` and the status of what is active.

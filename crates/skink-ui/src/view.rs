@@ -1935,6 +1935,16 @@ impl App {
                 self.st(t.comment),
             ));
         }
+        if let Some((name, state)) = self.penv.badge() {
+            use crate::projenv::EnvState;
+            let (mark, color) = match state {
+                EnvState::Active => ("", t.comment),
+                EnvState::Loading => ("…", t.yellow),
+                EnvState::NotLoaded => ("?", t.yellow),
+                EnvState::Failed => ("!", t.red),
+            };
+            right.push(Span::styled(format!("{name}{mark} "), self.st(color)));
+        }
         let delegated = self.backend == Backend::Delegated
             || self.lsp.as_ref().and_then(lsp::LspLink::backend) == Some(Backend::Delegated);
         if delegated {

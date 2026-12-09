@@ -4012,6 +4012,8 @@ fn a_projects_virtualenv_reaches_terminals_and_env_shows_it() {
     let mut a = app("");
     a.open_path(&d.join("a.py"));
     a.load_project_env();
+    let s = screen(&mut a, 100, 10);
+    assert!(s[9].contains("venv "), "the status line says so: {:?}", s[9]);
     assert!(
         a.child_env()
             .iter()
@@ -4053,6 +4055,10 @@ fn an_envrc_waits_for_trust_and_a_missing_tool_is_reported() {
         found: crate::projenv::found_for_test(vec![EnvFile::Envrc(d.join(".envrc"))]),
         tools: Tools::AwaitingTrust,
     };
+    assert_eq!(
+        a.penv.badge(),
+        Some(("direnv".into(), crate::projenv::EnvState::NotLoaded))
+    );
     a.answer_trust_env(&[d.join(".envrc")], false);
     assert!(matches!(
         a.penv,
