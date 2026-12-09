@@ -509,6 +509,8 @@ impl App {
         let item = c.list.entry_at(Position::new(m.column, m.row));
         match (m.kind, item) {
             (MouseEventKind::Moved | MouseEventKind::Drag(_), Some(i)) => c.list.item = i,
+            (MouseEventKind::ScrollUp, _) => c.list.wheel(false),
+            (MouseEventKind::ScrollDown, _) => c.list.wheel(true),
             (MouseEventKind::Down(MouseButton::Left), Some(i)) => {
                 let run = c.list.entries[i].run;
                 self.run_menu_entry(run);

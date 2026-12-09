@@ -454,6 +454,9 @@ const FOLDED_TITLE: &str = "\u{2261}";
 pub struct Dropdown {
     pub entries: Vec<&'static Entry>,
     pub item: usize,
+    /// The first entry drawn: a list taller than the window scrolls so the
+    /// highlighted entry stays in view.
+    top: usize,
     /// The entry rows from the last frame (y, entry), for the mouse.
     hits: Vec<(u16, usize)>,
     rect: Rect,
@@ -485,6 +488,7 @@ impl Dropdown {
         Self {
             entries,
             item: 0,
+            top: 0,
             hits: Vec::new(),
             rect: Rect::default(),
         }
@@ -509,6 +513,8 @@ impl Dropdown {
             KeyCode::Down => self.move_item(1),
             KeyCode::Home => self.item = 0,
             KeyCode::End => self.item = self.entries.len() - 1,
+            KeyCode::PageUp => self.move_by_page(-1),
+            KeyCode::PageDown => self.move_by_page(1),
             KeyCode::Enter | KeyCode::Char(' ') | KeyCode::Right
                 if !self.entries[self.item].sub.is_empty() =>
             {
@@ -535,6 +541,29 @@ impl Dropdown {
             _ => return DropKey::Other,
         }
         DropKey::Used
+    }
+
+    /// The rows the list had in the last frame (all of them before the first).
+    fn rows(&self) -> usize {
+        match self.rect.height {
+            0 => self.entries.len(),
+            h => usize::from(h.saturating_sub(2)).max(1),
+        }
+    }
+
+    fn move_by_page(&mut self, dir: isize) {
+        let page = self.rows().saturating_sub(1).max(1) as isize;
+        let last = self.entries.len() as isize - 1;
+        self.item = (self.item as isize + dir * page).clamp(0, last) as usize;
+        // Never land on a separator.
+        if self.entries[self.item].label.is_empty() {
+            self.move_item(dir.signum());
+        }
+    }
+
+    /// The wheel: move the highlight, which scrolls a long list.
+    pub fn wheel(&mut self, down: bool) {
+        self.move_item(if down { 1 } else { -1 });
     }
 
     /// The entry drawn at `pos`.
@@ -592,14 +621,32 @@ impl Dropdown {
             .style(Style::new().bg(t.c(t.bg_popup)).fg(t.c(t.fg)));
         let inner = block.inner(rect);
         frame.render_widget(block, rect);
+        // Scroll so the highlighted entry is in view.
+        let rows = usize::from(inner.height);
+        if self.item < self.top {
+            self.top = self.item;
+        } else if self.item >= self.top + rows {
+            self.top = self.item + 1 - rows;
+        }
+        self.top = self.top.min(entries.len().saturating_sub(rows));
+        let top = self.top;
+        let more = Style::new().fg(t.c(t.blue)).bg(t.c(t.bg_popup));
+        let arrow_x = rect.right().saturating_sub(3);
+        if top > 0 {
+            frame.render_widget(
+                Paragraph::new("\u{25b2}").style(more),
+                Rect::new(arrow_x, rect.y, 1, 1),
+            );
+        }
+        if top + rows < entries.len() {
+            frame.render_widget(
+                Paragraph::new("\u{25bc}").style(more),
+                Rect::new(arrow_x, rect.bottom().saturating_sub(1), 1, 1),
+            );
+        }
         self.hits.clear();
-        for (i, (entry, key)) in entries
-            .iter()
-            .zip(keys)
-            .enumerate()
-            .take(inner.height as usize)
-        {
-            let y = inner.y + i as u16;
+        for (i, (entry, key)) in entries.iter().zip(keys).enumerate().skip(top).take(rows) {
+            let y = inner.y + (i - top) as u16;
             let row = Rect {
                 y,
                 height: 1,
@@ -871,6 +918,14 @@ impl App {
                     }
                 }
             },
+            MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
+                let level = match hit {
+                    Some((l, _)) => l,
+                    None => menu.levels.len() - 1,
+                };
+                menu.levels.truncate(level + 1);
+                menu.levels[level].wheel(matches!(m.kind, MouseEventKind::ScrollDown));
+            }
             _ if down => match (hit, title) {
                 (Some((l, Some(i))), _) if !menu.levels[l].entries[i].sub.is_empty() => {
                     menu.open_sub(l, i);

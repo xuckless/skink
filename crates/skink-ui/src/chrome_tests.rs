@@ -331,6 +331,21 @@ fn the_menu_bar_sits_above_the_tabs_has_submenus_and_folds_when_narrow() {
     click(&mut a, x0 + 3, row);
     assert!(matches!(a.overlay, Overlay::Picker(_)), "Quick open ran");
     key(&mut a, KeyCode::Esc);
+    // Short window: the File menu scrolls to keep the highlight in view.
+    key(&mut a, KeyCode::F(10));
+    key(&mut a, KeyCode::End);
+    let s = screen(&mut a, 100, 12);
+    assert!(s.iter().any(|l| l.contains("Quit Skink")), "{s:#?}");
+    assert!(
+        !s.iter().any(|l| l.contains("New file")),
+        "scrolled: {s:#?}"
+    );
+    assert!(
+        s.iter().any(|l| l.contains('\u{25b2}')),
+        "more above: {s:#?}"
+    );
+    assert!(s[0].contains("Help"), "the bar stays: {s:#?}");
+    key(&mut a, KeyCode::Esc);
     // Narrow: one ≡ menu with the others inside.
     let s = screen(&mut a, 60, 20);
     assert!(
