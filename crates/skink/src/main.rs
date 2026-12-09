@@ -19,6 +19,8 @@ const USAGE: &str = "usage: skink [--version] [--scratch|--project] [path[:line[
   Files git or other tools hand their editor (COMMIT_EDITMSG, rebase lists,
   temp files) open lean: one buffer, Ctrl-Q done, :cq cancels (exit 1).
   --scratch forces that mode, --project the full editor.
+  skink --embed [path ...]   for a GUI: requests on stdin, screen
+  changes on stdout, one JSON object per line (docs/EMBEDDING.md).
   skink --diff A B   compare two files side by side (n/p next change,
   < > copy a change across, Enter edits, s saves). skink --setup git
   makes it git's difftool.";
@@ -89,6 +91,7 @@ fn main() -> ExitCode {
     let mut flag = ModeFlag::Auto;
     let mut remote_token = None;
     let mut compare: Option<(String, String)> = None;
+    let mut embed = false;
     let mut it = args.into_iter();
     while let Some(arg) = it.next() {
         match arg.as_str() {
@@ -119,6 +122,7 @@ fn main() -> ExitCode {
                 print!("{}", skink_ui::doctor::report());
                 return ExitCode::SUCCESS;
             }
+            "--embed" => embed = true,
             "--scratch" => flag = ModeFlag::Scratch,
             "--project" => flag = ModeFlag::Project,
             // Hidden: draw one frame and exit (startup/RSS measurement).
@@ -140,9 +144,19 @@ fn main() -> ExitCode {
     }
     // `-`, or a pipe with no path: the piped text is the first tab. `--remote`
     // and the start-up measurement may run with anything on stdin.
+    // A host program talks on stdin: never read it as text, never hand
+    // off to an outer Skink, always the full editor.
+    if embed {
+        if compare.is_some() || remote_token.is_some() || targets.iter().any(|t| t == "-") {
+            eprintln!("skink: --embed takes only paths\n{USAGE}");
+            return ExitCode::from(2);
+        }
+        flag = ModeFlag::Project;
+    }
     let dash = targets.iter().any(|t| t == "-");
     targets.retain(|t| t != "-");
-    let piped = if dash || (targets.is_empty() && remote_token.is_none() && !exit_after_first_frame)
+    let piped = if !embed
+        && (dash || (targets.is_empty() && remote_token.is_none() && !exit_after_first_frame))
     {
         match read_piped(dash) {
             Ok(text) => text,
@@ -173,6 +187,7 @@ fn main() -> ExitCode {
     // Inside one of Skink's terminal tabs: open it there instead of nesting.
     if let Some(l) = file
         && !exit_after_first_frame
+        && !embed
     {
         match lean::hand_off(&l.path, l.line, l.col, &mode) {
             HandOff::NotNested => {}
@@ -269,7 +284,7 @@ fn main() -> ExitCode {
     // Rex and other terminals that resume programs (OSC 7577): the full
     // editor tells them how to come back. Lean mode belongs to git or
     // another tool, and `skink ssh`'s remote side to the local one.
-    if !lean_mode && remote_token.is_none() && !exit_after_first_frame {
+    if !lean_mode && remote_token.is_none() && !exit_after_first_frame && !embed {
         app.set_resume_token(std::env::var(skink_core::RESUME_TOKEN_VAR).ok());
     }
     // Unsaved edits a crashed or killed Skink left behind come back as
@@ -284,7 +299,11 @@ fn main() -> ExitCode {
     if let Some(t) = remote_token {
         app.set_remote(t);
     }
-    match run(app, exit_after_first_frame) {
+    let ran = match embed {
+        true => skink_ui::embed::run(app),
+        false => run(app, exit_after_first_frame),
+    };
+    match ran {
         Ok(e) => exit_code(e),
         Err(e) => {
             eprintln!("skink: {e}");

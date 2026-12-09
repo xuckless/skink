@@ -26,6 +26,7 @@ mod disk;
 mod doc;
 mod docks;
 pub mod doctor;
+pub mod embed;
 mod events;
 mod folding;
 mod ghost;
@@ -1090,7 +1091,7 @@ impl App {
             }
             // Programs inside (e.g. an AI CLI) may ask to set the clipboard.
             for req in pane.term.take_clipboard_requests() {
-                if req.data_base64 != "?" {
+                if req.data_base64 != "?" && self.osc52 {
                     clip::write_osc52(&req.data_base64);
                 }
             }
@@ -1865,6 +1866,8 @@ fn enhanced_keys_supported() -> bool {
 
 enum Msg {
     Input(Event),
+    /// A request from the host of `skink --embed`.
+    Embed(embed::Incoming),
     Appearance(theme::Appearance),
     Wake,
     InputClosed,
@@ -1873,10 +1876,20 @@ enum Msg {
     Signal(i32),
 }
 
-/// Run the TUI. With `exit_after_first_frame` it draws once and returns
-/// (used by the startup/RSS measurement script).
-pub fn run(mut app: App, exit_after_first_frame: bool) -> io::Result<Exit> {
-    let (tx, rx) = mpsc::channel::<Msg>();
+/// How the editor is shown.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Start {
+    /// In a terminal.
+    Terminal,
+    /// One frame in a terminal, then exit (start-up measurement).
+    FirstFrame,
+    /// For a host program (`skink --embed`).
+    Embedded,
+}
+
+/// What every way of showing the editor starts: highlight queries, packages,
+/// language servers, scripts.
+fn start_services(app: &mut App, tx: &mpsc::Sender<Msg>, start: Start) {
     let wake_tx = tx.clone();
     app.set_wake(Arc::new(move || {
         let _ = wake_tx.send(Msg::Wake);
@@ -1893,13 +1906,134 @@ pub fn run(mut app: App, exit_after_first_frame: bool) -> io::Result<Exit> {
     }
     app.osc52 = true;
     app.load_packages();
-    if !exit_after_first_frame {
+    if start != Start::FirstFrame {
         app.offer_project_kits();
     }
     app.load_project_env();
     app.lsp_attach_live();
-    app.start_update_check();
+    // A host program ships its own Skink.
+    if start != Start::Embedded {
+        app.start_update_check();
+    }
     app.load_scripts(skink_config::config_dir());
+}
+
+/// SIGTERM / SIGHUP / SIGINT become messages (v1.0 finding: a kill within
+/// the backup delay lost the last edits).
+fn watch_signals(tx: &mpsc::Sender<Msg>) {
+    #[cfg(unix)]
+    {
+        use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
+        if let Ok(mut signals) = signal_hook::iterator::Signals::new([SIGTERM, SIGHUP, SIGINT]) {
+            let sig_tx = tx.clone();
+            std::thread::spawn(move || {
+                if let Some(s) = signals.forever().next() {
+                    let _ = sig_tx.send(Msg::Signal(s));
+                }
+            });
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = tx;
+}
+
+/// Where frames go: a terminal or a host program.
+trait Surface {
+    fn draw(&mut self, app: &mut App) -> io::Result<()>;
+    /// A host's request ([`Msg::Embed`]); terminals get none.
+    fn request(&mut self, app: &mut App, msg: embed::Incoming) -> io::Result<()>;
+}
+
+impl Surface for screen::Screen {
+    fn draw(&mut self, app: &mut App) -> io::Result<()> {
+        screen::Screen::draw(self, app)?;
+        let _ = app.update_window_title(&mut io::stdout());
+        Ok(())
+    }
+    fn request(&mut self, _: &mut App, _: embed::Incoming) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl<W: io::Write> Surface for embed::Embed<W> {
+    fn draw(&mut self, app: &mut App) -> io::Result<()> {
+        embed::Embed::draw(self, app)
+    }
+    fn request(&mut self, app: &mut App, msg: embed::Incoming) -> io::Result<()> {
+        self.handle(app, msg)
+    }
+}
+
+/// Draw, wait for something to happen, handle it; until the editor quits.
+fn event_loop(
+    app: &mut App,
+    rx: &mpsc::Receiver<Msg>,
+    surface: &mut impl Surface,
+    exit_after_first_frame: bool,
+) -> io::Result<()> {
+    loop {
+        surface.draw(app)?;
+        if exit_after_first_frame || app.should_quit() {
+            return Ok(());
+        }
+        // Block until something happens (zero idle CPU); wake earlier only
+        // for edits waiting for the language server or a crash backup.
+        let first = match app.next_timeout() {
+            Some(t) => match rx.recv_timeout(t) {
+                Ok(m) => Some(m),
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    app.on_timeout();
+                    continue;
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => None,
+            },
+            None => rx.recv().ok(),
+        };
+        // Batch everything already queued so a burst costs one redraw.
+        for msg in first
+            .into_iter()
+            .chain(std::iter::from_fn(|| rx.try_recv().ok()))
+        {
+            match msg {
+                Msg::Input(ev) => app.handle_event(ev),
+                Msg::Embed(req) => surface.request(app, req)?,
+                Msg::Wake => {}
+                Msg::Appearance(a) => app.set_appearance(a),
+                // The terminal (or host) is gone: nothing more to tell it,
+                // and its resume record must stay.
+                Msg::InputClosed => {
+                    app.resume = resume::Outer::Unsupported;
+                    app.quit = true;
+                }
+                // Keep unsaved edits as crash backups (offered on the
+                // next open); an error skips `shutdown`, which would
+                // discard them.
+                #[cfg(unix)]
+                Msg::Signal(s) => {
+                    app.write_backups();
+                    // The terminal closing or restarting (Rex resumes
+                    // Skink from it): keep the tabs.
+                    app.save_tree_state();
+                    app.save_session();
+                    return Err(io::Error::other(format!(
+                        "stopped by signal {s}; unsaved edits are kept for recovery"
+                    )));
+                }
+            }
+        }
+        app.poll_background();
+    }
+}
+
+/// Run the TUI. With `exit_after_first_frame` it draws once and returns
+/// (used by the startup/RSS measurement script).
+pub fn run(mut app: App, exit_after_first_frame: bool) -> io::Result<Exit> {
+    let (tx, rx) = mpsc::channel::<Msg>();
+    let start = match exit_after_first_frame {
+        true => Start::FirstFrame,
+        false => Start::Terminal,
+    };
+    start_services(&mut app, &tx, start);
 
     // Raw mode, the alternate screen and the panic hook; drawing goes
     // through `Screen`.
@@ -1937,20 +2071,8 @@ pub fn run(mut app: App, exit_after_first_frame: bool) -> io::Result<Exit> {
         && app.wants_appearance()
         && matches!(app.appearance, theme::Appearance::Unknown)
         && themeui::answers_background_query();
-    // v1.0 finding: a kill within the backup delay lost the last edits.
-    #[cfg(unix)]
     if !exit_after_first_frame {
-        use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
-        if let Ok(mut signals) = signal_hook::iterator::Signals::new([SIGTERM, SIGHUP, SIGINT]) {
-            let sig_tx = tx.clone();
-            std::thread::spawn(move || {
-                if let Some(s) = signals.forever().next() {
-                    let _ = sig_tx.send(Msg::Signal(s));
-                }
-            });
-        }
-    }
-    if !exit_after_first_frame {
+        watch_signals(&tx);
         std::thread::spawn(move || {
             if ask_background && let Some(a) = themeui::query_background(Duration::from_millis(250))
             {
@@ -1964,60 +2086,7 @@ pub fn run(mut app: App, exit_after_first_frame: bool) -> io::Result<Exit> {
             let _ = tx.send(Msg::InputClosed);
         });
     }
-    let result = (|| {
-        loop {
-            screen.draw(&mut app)?;
-            let _ = app.update_window_title(&mut io::stdout());
-            if exit_after_first_frame || app.should_quit() {
-                return Ok(());
-            }
-            // Block until something happens (zero idle CPU); wake earlier only
-            // for edits waiting for the language server or a crash backup.
-            let first = match app.next_timeout() {
-                Some(t) => match rx.recv_timeout(t) {
-                    Ok(m) => Some(m),
-                    Err(mpsc::RecvTimeoutError::Timeout) => {
-                        app.on_timeout();
-                        continue;
-                    }
-                    Err(mpsc::RecvTimeoutError::Disconnected) => None,
-                },
-                None => rx.recv().ok(),
-            };
-            // Batch everything already queued so a burst costs one redraw.
-            for msg in first
-                .into_iter()
-                .chain(std::iter::from_fn(|| rx.try_recv().ok()))
-            {
-                match msg {
-                    Msg::Input(ev) => app.handle_event(ev),
-                    Msg::Wake => {}
-                    Msg::Appearance(a) => app.set_appearance(a),
-                    // The terminal is gone: nothing more to tell it, and
-                    // its resume record must stay.
-                    Msg::InputClosed => {
-                        app.resume = resume::Outer::Unsupported;
-                        app.quit = true;
-                    }
-                    // Keep unsaved edits as crash backups (offered on the
-                    // next open); an error skips `shutdown`, which would
-                    // discard them.
-                    #[cfg(unix)]
-                    Msg::Signal(s) => {
-                        app.write_backups();
-                        // The terminal closing or restarting (Rex resumes
-                        // Skink from it): keep the tabs.
-                        app.save_tree_state();
-                        app.save_session();
-                        return Err(io::Error::other(format!(
-                            "stopped by signal {s}; unsaved edits are kept for recovery"
-                        )));
-                    }
-                }
-            }
-            app.poll_background();
-        }
-    })();
+    let result = event_loop(&mut app, &rx, &mut screen, exit_after_first_frame);
     if kitty {
         let _ = execute!(io::stdout(), PopKeyboardEnhancementFlags);
     }

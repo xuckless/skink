@@ -40,7 +40,7 @@ image-webp = "0.2"
 [target.'cfg(unix)'.dependencies]
 # poll(2) for the short terminal-background query at start (safe API;
 # already built on Linux through arboard's x11rb).
-rustix = { version = "1.1.6", default-features = false, features = ["std", "event"] }
+rustix = { version = "1.1.6", default-features = false, features = ["std", "event", "stdio"] }
 # SIGTERM/SIGHUP write crash backups before exiting (already built for
 # crossterm's SIGWINCH).
 signal-hook = { version = "0.3.18", default-features = false, features = ["iterator"] }
