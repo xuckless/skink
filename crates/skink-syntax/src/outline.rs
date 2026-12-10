@@ -31,6 +31,22 @@ pub(crate) fn definition<'t>(node: Node<'t>, text: &str) -> Option<(&'static str
     let word = match node.kind() {
         // C / C++ prototypes and method declarations (`int f(int);`).
         "declaration" | "field_declaration" if c_name.is_some_and(|(_, f)| f) => "fn",
+        // C / C++ `extern` variables at file or namespace scope: a header's
+        // globals and hook pointers (`extern int (*g_hook)(int);`).
+        "declaration" if c_name.is_some() && c_extern(node, text) => "var",
+        // JS / TS module-level `const X = ...`: a function when its value is.
+        "variable_declarator" if js_top_level(node) => {
+            if node.child_by_field_name("name")?.kind() != "identifier" {
+                return None;
+            }
+            match node.child_by_field_name("value").map(|v| v.kind()) {
+                Some("arrow_function" | "function_expression" | "function") => "fn",
+                _ => match node.parent().and_then(|p| p.child(0)).map(|k| k.kind()) {
+                    Some("const") => "const",
+                    _ => "var",
+                },
+            }
+        }
         // `struct stat st;` and `class A;` use or announce a type: only
         // the one with a body defines it.
         "struct_specifier" | "class_specifier" | "enum_specifier" | "union_specifier"
@@ -76,6 +92,36 @@ pub(crate) fn definition<'t>(node: Node<'t>, text: &str) -> Option<(&'static str
     Some((word, name))
 }
 
+/// `extern`, at file or namespace scope.
+fn c_extern(node: Node<'_>, text: &str) -> bool {
+    // Through include guards and other `#if` blocks.
+    let mut up = node.parent();
+    while let Some(p) = up.filter(|p| p.kind().starts_with("preproc_")) {
+        up = p.parent();
+    }
+    let scope = up.is_some_and(|p| matches!(p.kind(), "translation_unit" | "declaration_list"));
+    let mut cur = node.walk();
+    let ext = node
+        .children(&mut cur)
+        .any(|c| c.kind() == "storage_class_specifier" && &text[c.byte_range()] == "extern");
+    scope && ext
+}
+
+/// A declarator of a module-level `const` / `let` / `var` (exported or not).
+fn js_top_level(node: Node<'_>) -> bool {
+    let Some(decl) = node
+        .parent()
+        .filter(|p| matches!(p.kind(), "lexical_declaration" | "variable_declaration"))
+    else {
+        return false;
+    };
+    let mut up = decl.parent();
+    if up.is_some_and(|p| p.kind() == "export_statement") {
+        up = up.and_then(|p| p.parent());
+    }
+    up.is_some_and(|p| p.kind() == "program")
+}
+
 /// The name a C / C++ declarator declares (`f` in `*f(int)`, `A::m` in
 /// `A::m() const`, `operator==`) and whether it names a function: its
 /// innermost wrapper is a parameter list, so `(*fp)(int)` is a variable.
@@ -104,6 +150,9 @@ pub fn outline(lang: Lang, src: &str) -> Vec<Symbol> {
     };
     let mut out = Vec::new();
     // (node, definitions above it)
+    // Which of `out` are C++ namespaces: those holding no definition (only
+    // forward declarations) are left out.
+    let mut namespace = Vec::new();
     let mut stack = vec![(tree.root_node(), 0usize)];
     while let Some((node, depth)) = stack.pop() {
         let mut below = depth;
@@ -132,11 +181,19 @@ pub fn outline(lang: Lang, src: &str) -> Vec<Symbol> {
                     line_end(src, node.end_byte()),
                 ),
             });
+            namespace.push(node.kind() == "namespace_definition");
             below += 1;
         }
         let mut cur = node.walk();
         let children: Vec<Node<'_>> = node.named_children(&mut cur).collect();
         stack.extend(children.into_iter().rev().map(|c| (c, below)));
+    }
+    // From the end, so a namespace holding only empty ones goes too.
+    for i in (0..out.len()).rev() {
+        let holds = out.get(i + 1).is_some_and(|n| n.depth > out[i].depth);
+        if namespace[i] && !holds {
+            out.remove(i);
+        }
     }
     out
 }
@@ -180,16 +237,32 @@ mod tests {
             .map(|s| (s.kind, s.name.as_str(), s.depth))
             .collect();
         assert_eq!(names, [("class", "C", 0), ("fn", "m", 1), ("fn", "f", 0)]);
-        let ts = "export class K {\n  run(): void {}\n}\ninterface I {}\n";
+        let ts = "export class K {\n  run(): void {\n    const local = 1;\n  }\n}\ninterface I {}\nexport const TIPS = [\n  \"a\",\n];\nconst Row = () => null;\nlet n = 0, m = 1;\n";
         let o = outline(Lang::TypeScript, ts);
         let names: Vec<_> = o.iter().map(|s| (s.kind, s.name.as_str())).collect();
-        assert_eq!(names, [("class", "K"), ("fn", "run"), ("interface", "I")]);
+        assert_eq!(
+            names,
+            [
+                ("class", "K"),
+                ("fn", "run"),
+                ("interface", "I"),
+                ("const", "TIPS"),
+                ("fn", "Row"),
+                ("var", "n"),
+                ("var", "m")
+            ]
+        );
+        // `show` takes the whole exported statement.
+        assert_eq!(
+            &ts[o[3].span.0..o[3].span.1],
+            "export const TIPS = [\n  \"a\",\n];\n"
+        );
     }
 
     #[cfg(feature = "cpp")]
     #[test]
     fn c_and_cpp_names_come_from_declarators_not_return_types() {
-        let cpp = "class Shape;\nnamespace geo {\nclass Circle {\npublic:\n    explicit Circle(double r) : r_(r) {}\n    std::string name() const { return \"c\"; }\n    double area() const;\n    int (*hook)(int);\nprivate:\n    double r_;\n};\ntemplate <typename T>\nT twice(T v) { return v * 2; }\n}\ndouble geo::Circle::area() const { return 1; }\n";
+        let cpp = "namespace content {\nclass WebContents;\nnamespace inner { class X; }\n}\n#ifndef GUARD\nextern int (*g_hook)(content::WebContents* c);\n#endif\nclass Shape;\nnamespace geo {\nclass Circle {\npublic:\n    explicit Circle(double r) : r_(r) {}\n    std::string name() const { return \"c\"; }\n    double area() const;\n    int (*hook)(int);\nprivate:\n    double r_;\n};\ntemplate <typename T>\nT twice(T v) { return v * 2; }\n}\ndouble geo::Circle::area() const { return 1; }\n";
         let o = outline(Lang::Cpp, cpp);
         let names: Vec<_> = o
             .iter()
@@ -198,6 +271,7 @@ mod tests {
         assert_eq!(
             names,
             [
+                ("var", "g_hook", 0),
                 ("mod", "geo", 0),
                 ("class", "Circle", 1),
                 ("fn", "Circle", 2),
@@ -209,9 +283,9 @@ mod tests {
         );
         // Found at `area`, where a language server answers for the method.
         let out_of_line = o.last().unwrap();
-        assert_eq!((out_of_line.name_line, out_of_line.name_col), (14, 20));
+        assert_eq!((out_of_line.name_line, out_of_line.name_col), (21, 20));
         // `show` / `replace` take the template line with the function.
-        let twice = &o[5];
+        let twice = &o[6];
         assert_eq!(
             &cpp[twice.span.0..twice.span.1],
             "template <typename T>\nT twice(T v) { return v * 2; }\n"

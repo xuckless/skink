@@ -604,6 +604,17 @@ impl Workspace {
     /// The definition `name` (`Type::method` narrows by parents) in a file.
     fn pick(&self, path: &Path, symbols: &[Symbol], name: &str) -> Result<Symbol, String> {
         let hits = matching(symbols, name);
+        // Several, one outside test code: that one (`Hover`, not
+        // `tests::Hover`).
+        let real: Vec<&Symbol> = hits
+            .iter()
+            .copied()
+            .filter(|s| !in_tests(symbols, s))
+            .collect();
+        let hits = match real.len() {
+            1 => real,
+            _ => hits,
+        };
         match hits.as_slice() {
             [one] => Ok((*one).clone()),
             [] => Err(format!(
@@ -852,6 +863,12 @@ impl Workspace {
     }
 
     fn outline(&self, path: &Path) -> Result<Outcome, String> {
+        if path.is_dir() {
+            let p = self.show_path(path);
+            return Err(format!(
+                "{p} is a folder: `skink code map {p}` outlines every file in it, one line each"
+            ));
+        }
         let text = self.text(path)?;
         let lang = self.lang(path)?;
         let symbols = skink_syntax::outline(lang, &text);
@@ -1245,9 +1262,25 @@ impl Workspace {
             }
             out.push('\n');
         }
+        // Say so when nothing checked a file, so silence never reads as
+        // "no problems".
+        let unchecked: Vec<&PathBuf> = paths.iter().filter(|p| !checked.contains(p)).collect();
+        if let Some(first) = unchecked.first() {
+            let why = self.lsp(first).err().unwrap_or_default();
+            let why = why.rsplit(": ").next().unwrap_or(&why);
+            out.push_str(&format!(
+                "not checked by a language server: {} ({why})\n",
+                unchecked
+                    .iter()
+                    .map(|p| self.show_path(p))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
+        }
         Ok(Outcome {
             text: out,
-            data: json!({ "files": names, "new_problems": new_problems }),
+            data: json!({ "files": names, "new_problems": new_problems,
+                "unchecked": unchecked.iter().map(|p| self.show_path(p)).collect::<Vec<_>>() }),
             changed: paths,
         })
     }
@@ -1303,6 +1336,16 @@ fn parts_of(name: &str) -> Vec<&str> {
         .map(bare)
         .filter(|p| !p.is_empty())
         .collect()
+}
+
+/// Inside a `mod tests` (or `test`).
+fn in_tests(symbols: &[Symbol], s: &Symbol) -> bool {
+    let Some(i) = symbols.iter().position(|x| std::ptr::eq(x, s)) else {
+        return false;
+    };
+    ancestors(symbols, i)
+        .iter()
+        .any(|a| a.kind == "mod" && matches!(a.name.as_str(), "tests" | "test"))
 }
 
 /// The definitions around `symbols[i]`, outermost first.

@@ -37,6 +37,13 @@ pub fn enclosing_item(lang: Lang, src: &str, byte: usize) -> Option<(usize, usiz
 /// The bytes of definition `n` with the doc comments / attributes /
 /// decorators right above it, widened to whole lines.
 pub(crate) fn item_span(mut n: Node<'_>, src: &str) -> (usize, usize) {
+    // `const X = ...`: the whole declaration, when it declares only X.
+    if let Some(p) = n.parent().filter(|p| {
+        matches!(p.kind(), "lexical_declaration" | "variable_declaration")
+            && p.named_child_count() == 1
+    }) {
+        n = p;
+    }
     // A decorated Python definition, an exported one, a C++ template: take
     // the decorators / `export` / `template <...>` with it.
     if let Some(p) = n.parent().filter(|p| {

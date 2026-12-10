@@ -555,8 +555,34 @@ pub fn parse_args(
     let mut positional = t.params.iter().filter(|p| p.place == Place::Positional);
     let mut list: Option<(&'static str, Vec<Value>)> = None;
     let mut it = args.iter();
+    let mut stdin = Some(stdin);
+    // Text options read from a file or stdin.
+    let mut read = Vec::new();
     while let Some(a) = it.next() {
         if let Some(flag) = a.strip_prefix("--") {
+            // `--old-file PATH` (`-`: stdin) for any text option: multi-line
+            // code needs no shell quoting.
+            if let Some(p) = flag.strip_suffix("-file").and_then(|base| {
+                let base = base.replace('-', "_");
+                t.params
+                    .iter()
+                    .find(|p| p.name == base && p.kind == Kind::Text)
+            }) {
+                let path = it
+                    .next()
+                    .ok_or_else(|| format!("--{flag} needs a file (- for stdin)"))?;
+                let text = match path.as_str() {
+                    "-" => stdin
+                        .take()
+                        .and_then(|f| f())
+                        .ok_or_else(|| format!("--{flag} -: nothing on stdin"))?,
+                    _ => std::fs::read_to_string(path)
+                        .map_err(|e| format!("--{flag} {path}: {e}"))?,
+                };
+                m.insert(p.name.into(), Value::String(text));
+                read.push(p.name);
+                continue;
+            }
             let name = flag.replace('-', "_");
             let p = t
                 .params
@@ -614,7 +640,12 @@ pub fn parse_args(
             m.insert(p.name.into(), serde_json::json!(n.max(0.0) as u64));
         }
     }
-    let mut stdin = Some(stdin);
+    if read.contains(&"new")
+        && let Some(Value::String(text)) = m.remove("new")
+    {
+        let text = line_end_as_old(&m, text);
+        m.insert("new".into(), Value::String(text));
+    }
     for p in t.params {
         if m.contains_key(p.name) || p.kind == Kind::Flag || p.kind == Kind::List {
             continue;
@@ -622,25 +653,18 @@ pub fn parse_args(
         // New source may come on stdin: quoting code on a command line is
         // where shell scripts go wrong.
         if p.name == "text" || p.name == "new" {
-            if let Some(mut text) = stdin.take().and_then(|f| f()) {
-                // `echo` and here-documents end with a line break the old
-                // text may not have.
-                let old_ends = m
-                    .get("old")
-                    .and_then(Value::as_str)
-                    .is_some_and(|o| o.ends_with('\n'));
-                if p.name == "new" && !old_ends && text.ends_with('\n') {
-                    text.pop();
-                    if text.ends_with('\r') {
-                        text.pop();
-                    }
-                }
+            if let Some(text) = stdin.take().and_then(|f| f()) {
+                let text = match p.name {
+                    "new" => line_end_as_old(&m, text),
+                    _ => text,
+                };
                 m.insert(p.name.into(), Value::String(text));
                 continue;
             }
             return Err(format!(
-                "{}: give the new text on stdin or with --{}",
-                t.name, p.name
+                "{}: give the new text with --{n}, --{n}-file PATH or on stdin",
+                t.name,
+                n = p.name
             ));
         }
         if p.required {
@@ -648,6 +672,22 @@ pub fn parse_args(
         }
     }
     Ok(Value::Object(m))
+}
+
+/// New text read from a file or stdin, which ends with a line break (`echo`,
+/// here-documents, editors) that the old text may not have: then without it.
+fn line_end_as_old(m: &Map<String, Value>, mut text: String) -> String {
+    let old_ends = m
+        .get("old")
+        .and_then(Value::as_str)
+        .is_some_and(|o| o.ends_with('\n'));
+    if !old_ends && text.ends_with('\n') {
+        text.pop();
+        if text.ends_with('\r') {
+            text.pop();
+        }
+    }
+    text
 }
 
 /// `skink code --help`.
@@ -659,7 +699,9 @@ pub fn help() -> String {
          project shares one code server that keeps the language servers warm\n\
          (started on first use, stops after 20 idle minutes; `skink code --stop`\n\
          stops it, SKINK_CODE_SERVER=off runs each call on its own).\n\
-         `skink mcp` offers the same tools over MCP.\n\n",
+         `skink mcp` offers the same tools over MCP. Any text option can be read\n\
+         from a file: --old-file PATH, --new-file PATH, --text-file PATH (- is\n\
+         stdin), so multi-line code needs no quoting.\n\n",
     );
     for t in TOOLS {
         let args: Vec<String> = t

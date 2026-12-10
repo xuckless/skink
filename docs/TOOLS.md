@@ -27,7 +27,9 @@ skink code diagnostics src/lib.rs
 
 `skink code --help` lists every tool. `--json` prints the data behind each
 answer. Edits take `--dry-run` and then print the diff without writing. New source
-for `replace` and `edit` can come on stdin instead of a quoted argument.
+for `replace` and `edit` can come on stdin instead of a quoted argument, and
+any text option can be read from a file: `--old-file PATH`, `--new-file PATH`,
+`--text-file PATH` (`-` reads stdin), so multi-line code needs no shell quoting.
 
 ## Targets
 
