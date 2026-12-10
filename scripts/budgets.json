@@ -1,9 +1,9 @@
 {
-  "_comment": "Limits for scripts/profile.py --budget (CI, ubuntu). Measured 2026-11-08 on Linux/glibc: binary 12.6 MB, first frame 2.4 ms, idle 6.4 MB, 5 files 15.7 MB, 1 MB Rust file 57 MB, idle CPU 0. Roughly 2x headroom except the binary, which is the product target. Binary budget raised 15 -> 20 MB on 2026-11-09 (owner decision): grammars and SVG preview cost disk, not RAM; memory and start-up budgets stay strict. Raised 20 -> 22 MB on 2026-11-10 (owner decision): wasmtime for package grammars (+4.5 MB), 9 grammars moved out to packages (-2.3 MB). Raised 22 -> 25 MB on 2026-11-10 (owner decision): headroom for v1.0 hardening and Markdown help. Raised 25 -> 26 MB on 2026-12-10 (owner decision): 1.4 agent tools and refactorings (+0.5 MB; skink-tools at opt-level z took back 0.24 MB, binary 24.81 MB).",
+  "_comment": "Limits for scripts/profile.py --budget (CI, ubuntu). Measured 2026-11-08 on Linux/glibc: binary 12.6 MB, first frame 2.4 ms, idle 6.4 MB, 5 files 15.7 MB, 1 MB Rust file 57 MB, idle CPU 0. Roughly 2x headroom except the binary, which is the product target. Binary budget raised 15 -> 20 MB on 2026-11-09 (owner decision): grammars and SVG preview cost disk, not RAM; memory and start-up budgets stay strict. Raised 20 -> 22 MB on 2026-11-10 (owner decision): wasmtime for package grammars (+4.5 MB), 9 grammars moved out to packages (-2.3 MB). Raised 22 -> 25 MB on 2026-11-10 (owner decision): headroom for v1.0 hardening and Markdown help. Raised 25 -> 26 MB on 2026-12-10 (owner decision): 1.4 agent tools and refactorings (+0.5 MB; skink-tools at opt-level z took back 0.24 MB, binary 24.81 MB). project_rss_mb 35 -> 36 on 2026-12-10 (owner decision): the heap with 5 files is flat at 19.7-19.8 MB from 1.3.0 to 1.4.2; the rise (33.4 -> 35.2 MB) is file-backed binary pages, which move with each build's code layout.",
   "binary_mb": 26,
   "first_frame_ms": 50,
   "idle_rss_mb": 15,
-  "project_rss_mb": 35,
+  "project_rss_mb": 36,
   "big_file_rss_mb": 120,
   "idle_cpu_ms": 50
 }
