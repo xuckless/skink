@@ -173,8 +173,21 @@ const ANNOUNCE: Duration = Duration::from_secs(3);
 /// Indexing is over once nothing ran for this long.
 const SETTLED: Duration = Duration::from_secs(1);
 
+/// `p` resolved; for a path not made yet (a move's destination), its
+/// nearest existing folder resolved and the rest added, so it still
+/// compares with resolved paths (macOS `/var` is `/private/var`, Windows
+/// temp folders have short names).
 fn canonical(p: &Path) -> PathBuf {
-    std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf())
+    if let Ok(c) = std::fs::canonicalize(p) {
+        return c;
+    }
+    p.ancestors()
+        .skip(1)
+        .find_map(|a| {
+            let c = std::fs::canonicalize(a).ok()?;
+            Some(c.join(p.strip_prefix(a).ok()?))
+        })
+        .unwrap_or_else(|| p.to_path_buf())
 }
 
 /// A name without generics: `Foo<T>` is `Foo`.

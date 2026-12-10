@@ -33,6 +33,10 @@ opt-level = "z"
 [profile.release.package.skink-host]
 opt-level = "z"
 
+# Agent code tools: each call waits on a language server or the disk.
+[profile.release.package.skink-tools]
+opt-level = "z"
+
 # The debug adapter client waits on another process too.
 [profile.release.package.skink-dap]
 opt-level = "z"
