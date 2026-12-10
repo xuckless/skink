@@ -213,21 +213,14 @@ impl LspProvider for Fake {
             },
         }])
     }
-    fn references(&self, _: &Path, _: Position, _: bool) -> Result<Vec<Location>> {
-        Ok(self.uses("bump"))
+    fn references(&self, p: &Path, at: Position, _: bool) -> Result<Vec<Location>> {
+        Ok(self.uses(&self.word_at(p, at)))
     }
     fn completion(&self, _: &Path, _: Position) -> Result<Vec<CompletionItem>> {
         Ok(vec![])
     }
     fn rename(&self, p: &Path, at: Position, new: &str) -> Result<Option<WorkspaceEdit>> {
-        let word: String = {
-            let texts = self.texts.lock().unwrap();
-            let line = texts[p].lines().nth(at.line).unwrap_or_default().to_owned();
-            line.chars()
-                .skip(at.col)
-                .take_while(|c| c.is_alphanumeric() || *c == '_')
-                .collect()
-        };
+        let word = self.word_at(p, at);
         let mut files: Vec<FileEdit> = Vec::new();
         for l in self.uses(&word) {
             let edit = TextEdit {
@@ -259,6 +252,15 @@ impl LspProvider for Fake {
 }
 
 impl Fake {
+    fn word_at(&self, p: &Path, at: Position) -> String {
+        let texts = self.texts.lock().unwrap();
+        let line = texts[p].lines().nth(at.line).unwrap_or_default().to_owned();
+        line.chars()
+            .skip(at.col)
+            .take_while(|c| c.is_alphanumeric() || *c == '_')
+            .collect()
+    }
+
     fn uses(&self, word: &str) -> Vec<Location> {
         let texts = self.texts.lock().unwrap();
         let mut out = Vec::new();
@@ -292,10 +294,11 @@ fn server_answers_come_with_their_lines_and_edits_report_new_problems() {
         ws(&d, Some(fake.clone())).with_held([(d.join("src/main.rs"), Held::Saved(main.into()))]);
     let refs = run(&w, "refs", json!({"target": "src/lib.rs#bump"})).unwrap();
     assert!(refs.starts_with("2 references to `bump`"), "{refs}");
-    assert!(refs.contains("src/main.rs:3:7  c.bump();"), "{refs}");
+    // Each use says which function it is in.
+    assert!(refs.contains("src/main.rs:3:7  [main] c.bump();"), "{refs}");
     let def = run(&w, "def", json!({"target": "src/main.rs:3#bump"})).unwrap();
     assert!(
-        def.contains("src/lib.rs:11:12  pub fn bump(&mut self) {"),
+        def.contains("src/lib.rs:11:12  [Counter] pub fn bump(&mut self) {"),
         "{def}"
     );
     // A rename that introduces a problem says so.
@@ -338,6 +341,152 @@ fn server_answers_come_with_their_lines_and_edits_report_new_problems() {
         e.is_ok_and(|t| t == "nothing to change\n"),
         "the editor's text is read"
     );
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn map_show_insert_and_forgiving_edits_need_no_server() {
+    let py = "class C:\n    def m(self):\n        pass\n";
+    let d = project("nav", &[("src/lib.rs", LIB), ("tool.py", py)]);
+    let w = ws(&d, None);
+    let m = run(&w, "map", json!({})).unwrap();
+    assert!(
+        m.contains(
+            "src/lib.rs (18 lines): struct Counter, impl Counter { new, bump }, mod other { new }"
+        ),
+        "{m}"
+    );
+    assert!(m.contains("tool.py (3 lines): class C { m }"), "{m}");
+    let s = run(
+        &w,
+        "show",
+        json!({"target": "src/lib.rs#Counter::bump", "also": ["tool.py#m", "x.rs#y"]}),
+    )
+    .unwrap();
+    assert!(
+        s.contains("fn bump") && s.contains("def m(self)") && s.contains("x.rs#y: "),
+        "{s}"
+    );
+    // A method into the impl, at its members' indentation.
+    run(
+        &w,
+        "insert",
+        json!({"target": "src/lib.rs:6", "at": "into",
+        "text": "pub fn reset(&mut self) {\n    self.n = 0;\n}"}),
+    )
+    .unwrap();
+    let lib = std::fs::read_to_string(d.join("src/lib.rs")).unwrap();
+    assert!(
+        lib.contains("        self.n += 1;\n    }\n\n    pub fn reset(&mut self) {\n        self.n = 0;\n    }\n}\n"),
+        "{lib}"
+    );
+    run(
+        &w,
+        "insert",
+        json!({"target": "tool.py#C", "at": "into", "text": "def k(self):\n    return 1"}),
+    )
+    .unwrap();
+    let t = std::fs::read_to_string(d.join("tool.py")).unwrap();
+    assert!(
+        t.ends_with("        pass\n\n    def k(self):\n        return 1\n"),
+        "{t}"
+    );
+    // Old text off by indentation: used, since it matches once.
+    let o = run(
+        &w,
+        "edit",
+        json!({"path": "tool.py", "old": "def k(self):\n    return 1",
+        "new": "def k(self):\n    return 2"}),
+    )
+    .unwrap();
+    assert!(o.starts_with("matched ignoring indentation"), "{o}");
+    let t = std::fs::read_to_string(d.join("tool.py")).unwrap();
+    assert!(t.contains("    def k(self):\n        return 2\n"), "{t}");
+    // Not there at all: the closest lines come back to copy from.
+    let e = run(
+        &w,
+        "edit",
+        json!({"path": "tool.py", "old": "def k(selff):", "new": "x"}),
+    )
+    .unwrap_err();
+    assert!(
+        e.contains("closest") && e.contains("    5      def k(self):"),
+        "{e}"
+    );
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn signature_moves_arguments_at_every_call_and_move_carries_a_definition() {
+    let lib = "pub struct S;\n\nimpl S {\n    pub fn put(&self, a: u32, b: &str) {}\n}\n\npub fn helper() {}\n";
+    let main = "fn main() {\n    let s = S;\n    s.put(1, \"x\");\n    S::put(&s, 2, \"y\");\n    let f = S::put;\n}\n";
+    let d = project("sig", &[("src/lib.rs", lib), ("src/main.rs", main)]);
+    let fake = Arc::new(Fake {
+        texts: Mutex::new(HashMap::new()),
+    });
+    for (p, t) in [("src/lib.rs", lib), ("src/main.rs", main)] {
+        fake.did_open(&d.join(p), t).unwrap();
+    }
+    let w = ws(&d, Some(fake.clone()));
+    let o = run(
+        &w,
+        "signature",
+        json!({"target": "src/lib.rs#put", "params": "b, a, loud: bool := false"}),
+    )
+    .unwrap();
+    assert!(
+        o.starts_with("the definition and 2 calls; 1 to change by hand:"),
+        "{o}"
+    );
+    assert!(
+        o.contains("src/main.rs:5:16  let f = S::put;  (not a call)"),
+        "{o}"
+    );
+    let lib2 = std::fs::read_to_string(d.join("src/lib.rs")).unwrap();
+    assert!(
+        lib2.contains("pub fn put(&self, b: &str, a: u32, loud: bool) {}"),
+        "{lib2}"
+    );
+    let main2 = std::fs::read_to_string(d.join("src/main.rs")).unwrap();
+    assert!(main2.contains("s.put(\"x\", 1, false);"), "{main2}");
+    assert!(main2.contains("S::put(&s, \"y\", 2, false);"), "{main2}");
+    assert!(
+        run(
+            &w,
+            "signature",
+            json!({"target": "src/lib.rs#put", "params": "c"})
+        )
+        .is_err()
+    );
+    // Callers without a call hierarchy: the references that are calls.
+    fake.did_change(&d.join("src/main.rs"), &main2).unwrap();
+    fake.did_change(&d.join("src/lib.rs"), &lib2).unwrap();
+    let c = run(&w, "callers", json!({"target": "src/lib.rs#put"})).unwrap();
+    assert!(
+        c.starts_with("1 caller of `put`\nsrc/main.rs:1:4  main\n  3:7  s.put("),
+        "{c}"
+    );
+    // A definition to a new file, and a whole file.
+    let o = run(
+        &w,
+        "move",
+        json!({"from": "src/lib.rs#helper", "to": "src/util.rs"}),
+    )
+    .unwrap();
+    assert!(o.starts_with("moved `helper` to src/util.rs"), "{o}");
+    assert_eq!(
+        std::fs::read_to_string(d.join("src/util.rs")).unwrap(),
+        "pub fn helper() {}\n"
+    );
+    let lib3 = std::fs::read_to_string(d.join("src/lib.rs")).unwrap();
+    assert!(!lib3.contains("helper") && lib3.ends_with("}\n"), "{lib3}");
+    std::fs::create_dir_all(d.join("src/more")).unwrap();
+    let o = run(&w, "move", json!({"from": "src/util.rs", "to": "src/more"})).unwrap();
+    assert!(
+        o.starts_with("moved src/util.rs -> src/more/util.rs"),
+        "{o}"
+    );
+    assert!(d.join("src/more/util.rs").is_file() && !d.join("src/util.rs").exists());
     let _ = std::fs::remove_dir_all(&d);
 }
 

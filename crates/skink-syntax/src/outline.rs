@@ -109,15 +109,24 @@ pub fn outline(lang: Lang, src: &str) -> Vec<Symbol> {
         let mut below = depth;
         if let Some((kind, name)) = definition(node, src) {
             let text = &src[name.byte_range()];
-            let line_start = src[..name.start_byte()].rfind('\n').map_or(0, |i| i + 1);
+            // `Type::method` is named in full but found at `method`, which
+            // is what a language server answers for.
+            let mut at = name;
+            while at.kind() == "qualified_identifier" {
+                match at.child_by_field_name("name") {
+                    Some(n) => at = n,
+                    None => break,
+                }
+            }
+            let line_start = src[..at.start_byte()].rfind('\n').map_or(0, |i| i + 1);
             out.push(Symbol {
                 kind,
                 name: text.split_whitespace().collect::<Vec<_>>().join(" "),
                 depth,
                 first_line: node.start_position().row,
                 last_line: node.end_position().row,
-                name_line: name.start_position().row,
-                name_col: src[line_start..name.start_byte()].chars().count(),
+                name_line: at.start_position().row,
+                name_col: src[line_start..at.start_byte()].chars().count(),
                 span: (
                     crate::items::item_span(node, src).0,
                     line_end(src, node.end_byte()),
@@ -198,6 +207,9 @@ mod tests {
                 ("fn", "geo::Circle::area", 0),
             ]
         );
+        // Found at `area`, where a language server answers for the method.
+        let out_of_line = o.last().unwrap();
+        assert_eq!((out_of_line.name_line, out_of_line.name_col), (14, 20));
         // `show` / `replace` take the template line with the function.
         let twice = &o[5];
         assert_eq!(

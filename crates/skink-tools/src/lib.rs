@@ -1,11 +1,14 @@
 //! Code tools for agents and scripts. They do what agents otherwise do with
 //! `cat`, `grep`, `sed` and a compiler run:
 //!
-//! - **outline** a file, **show** one definition, **find** definitions by
-//!   name across the project (tree-sitter, no server needed);
-//! - **def**, **refs** and **hover** through the language servers;
-//! - **rename**, **replace** a definition, structural **rewrite** and
-//!   **format**: each edit answers with the problems it introduced or fixed;
+//! - **map** a project, **outline** a file, **show** definitions, **find**
+//!   definitions by name across the project (tree-sitter, no server needed);
+//! - **def**, **refs**, **callers**, **calls**, **impls** and **hover**
+//!   through the language servers (uses come with the function they are in);
+//! - **rename**, **signature** (parameters, and every call), **move** (a
+//!   definition or a file, imports fixed), **replace** or **insert** a
+//!   definition, **edit** text, structural **rewrite** and **format**: each
+//!   edit answers with the problems it introduced or fixed;
 //! - **search** by syntax pattern (ast-grep), **diagnostics** for files.
 //!
 //! One [`Tool`] table drives the command line (`skink code ...`), the MCP
@@ -25,11 +28,21 @@ use serde_json::{Map, Value};
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Op {
+    Map {
+        #[serde(default)]
+        paths: Vec<String>,
+        #[serde(default)]
+        depth: Option<usize>,
+        #[serde(default)]
+        limit: Option<usize>,
+    },
     Outline {
         path: String,
     },
     Show {
         target: String,
+        #[serde(default)]
+        also: Vec<String>,
     },
     Find {
         name: String,
@@ -42,6 +55,21 @@ pub enum Op {
         target: String,
     },
     Refs {
+        target: String,
+        #[serde(default)]
+        limit: Option<usize>,
+    },
+    Callers {
+        target: String,
+        #[serde(default)]
+        limit: Option<usize>,
+    },
+    Calls {
+        target: String,
+        #[serde(default)]
+        limit: Option<usize>,
+    },
+    Impls {
         target: String,
         #[serde(default)]
         limit: Option<usize>,
@@ -64,6 +92,26 @@ pub enum Op {
     Replace {
         target: String,
         text: String,
+        #[serde(default)]
+        dry_run: bool,
+    },
+    Insert {
+        target: String,
+        text: String,
+        #[serde(default)]
+        at: InsertAt,
+        #[serde(default)]
+        dry_run: bool,
+    },
+    Signature {
+        target: String,
+        params: String,
+        #[serde(default)]
+        dry_run: bool,
+    },
+    Move {
+        from: String,
+        to: String,
         #[serde(default)]
         dry_run: bool,
     },
@@ -119,12 +167,28 @@ impl Op {
         match self {
             Op::Rename { dry_run, .. }
             | Op::Replace { dry_run, .. }
+            | Op::Insert { dry_run, .. }
+            | Op::Signature { dry_run, .. }
+            | Op::Move { dry_run, .. }
             | Op::Edit { dry_run, .. }
             | Op::Rewrite { dry_run, .. }
             | Op::Format { dry_run, .. } => !dry_run,
             _ => false,
         }
     }
+}
+
+/// Where `insert` puts new source, next to a definition.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum InsertAt {
+    /// After it.
+    #[default]
+    After,
+    /// Before it (and its doc comment).
+    Before,
+    /// At the end of its body (a method into a class or impl).
+    Into,
 }
 
 /// What a parameter holds.
@@ -208,6 +272,20 @@ const DRY: Param = opt("dry_run", Kind::Flag, "show the diff, change nothing");
 /// Every tool, in the order help lists them.
 pub const TOOLS: &[Tool] = &[
     Tool {
+        name: "map",
+        about: "The project at a glance: each file's definitions, nested (functions by name, other kinds named), in a few lines. Start here.",
+        params: &[
+            more("paths", "files or folders (default: the project)"),
+            opt("depth", Kind::Number, "nesting shown (default 2)"),
+            opt(
+                "limit",
+                Kind::Number,
+                "at most this many characters (default 12000)",
+            ),
+        ],
+        needs: Needs::Files,
+    },
+    Tool {
         name: "outline",
         about: "The definitions in a file (functions, types, classes) with their line ranges. Read this instead of the whole file.",
         params: &[pos("path", Kind::Text, "the file")],
@@ -215,8 +293,11 @@ pub const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "show",
-        about: "The source of one definition, with its doc comment, numbered.",
-        params: &[pos("target", Kind::Text, TARGET)],
+        about: "The source of definitions, with their doc comments, numbered. Several targets in one call.",
+        params: &[
+            pos("target", Kind::Text, TARGET),
+            more("also", "more targets"),
+        ],
         needs: Needs::Files,
     },
     Tool {
@@ -245,6 +326,33 @@ pub const TOOLS: &[Tool] = &[
         params: &[
             pos("target", Kind::Text, TARGET),
             opt("limit", Kind::Number, "at most this many (default 200)"),
+        ],
+        needs: Needs::Files,
+    },
+    Tool {
+        name: "callers",
+        about: "The functions that call the one at TARGET, each with its call lines (language server).",
+        params: &[
+            pos("target", Kind::Text, TARGET),
+            opt("limit", Kind::Number, "at most this many (default 100)"),
+        ],
+        needs: Needs::Files,
+    },
+    Tool {
+        name: "calls",
+        about: "The functions the one at TARGET calls, with where (language server).",
+        params: &[
+            pos("target", Kind::Text, TARGET),
+            opt("limit", Kind::Number, "at most this many (default 100)"),
+        ],
+        needs: Needs::Files,
+    },
+    Tool {
+        name: "impls",
+        about: "Implementations of the trait, interface or method at TARGET (language server).",
+        params: &[
+            pos("target", Kind::Text, TARGET),
+            opt("limit", Kind::Number, "at most this many (default 100)"),
         ],
         needs: Needs::Files,
     },
@@ -292,8 +400,51 @@ pub const TOOLS: &[Tool] = &[
         needs: Needs::Files,
     },
     Tool {
+        name: "insert",
+        about: "Add new source next to a definition: after it, before it, or into its body (a method into a class). Indented to fit. Answers with new problems.",
+        params: &[
+            pos("target", Kind::Text, TARGET),
+            opt(
+                "text",
+                Kind::Text,
+                "the new source (command line: read from stdin when left out)",
+            ),
+            opt("at", Kind::Text, "after (default), before or into"),
+            DRY,
+        ],
+        needs: Needs::Files,
+    },
+    Tool {
+        name: "signature",
+        about: "Change a function's parameters and every call to it (language server finds the calls). PARAMS is the new list: existing names in the new order (left out = removed; `a: u64` changes a's type), new ones as `SOURCE := VALUE`, VALUE going into every call. Answers with new problems.",
+        params: &[
+            pos("target", Kind::Text, TARGET),
+            pos(
+                "params",
+                Kind::Text,
+                "the new parameter list, e.g. 'b, a, verbose: bool := false'",
+            ),
+            DRY,
+        ],
+        needs: Needs::Files,
+    },
+    Tool {
+        name: "move",
+        about: "Move a definition to another file (FROM is a TARGET; imports fixed with the language server's quick fixes), or move a file (FROM is a path; the servers update imports). Answers with what is left to fix.",
+        params: &[
+            pos("from", Kind::Text, "a TARGET, or a file"),
+            pos(
+                "to",
+                Kind::Text,
+                "the file (or folder, for a file) to move to",
+            ),
+            DRY,
+        ],
+        needs: Needs::Files,
+    },
+    Tool {
         name: "edit",
-        about: "Replace exact text in a file: once (it must be unique there) or --all. Answers with new problems, so an edit and a compiler check are one step.",
+        about: "Replace text in a file: once (it must be unique there) or --all. Text that differs only in indentation or line-end spaces still matches once, re-indented; with no match the answer shows the closest lines. Answers with new problems, so an edit and a compiler check are one step.",
         params: &[
             pos("path", Kind::Text, "the file"),
             Param {
@@ -458,7 +609,7 @@ pub fn parse_args(
     // Numbers that must be whole.
     for p in t.params.iter().filter(|p| p.kind == Kind::Number) {
         if let Some(n) = m.get(p.name).and_then(Value::as_f64)
-            && p.name == "limit"
+            && matches!(p.name, "limit" | "depth")
         {
             m.insert(p.name.into(), serde_json::json!(n.max(0.0) as u64));
         }

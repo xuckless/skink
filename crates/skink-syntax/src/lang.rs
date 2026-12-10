@@ -637,9 +637,13 @@ fn by_extension(ext: &str) -> Option<Lang> {
             Lang::Xml
         }
         #[cfg(feature = "c")]
-        "c" | "h" => Lang::C,
+        "c" => Lang::C,
+        // Headers parse as C++, as clangd reads them: C++ headers are
+        // classes and namespaces, and C ones parse as C++ too.
         #[cfg(feature = "cpp")]
-        "cpp" | "cc" | "cxx" | "hpp" | "hh" | "hxx" | "ipp" | "inl" | "tpp" => Lang::Cpp,
+        "cpp" | "cc" | "cxx" | "hpp" | "hh" | "hxx" | "ipp" | "inl" | "tpp" | "h" => Lang::Cpp,
+        #[cfg(all(feature = "c", not(feature = "cpp")))]
+        "h" => Lang::C,
         #[cfg(feature = "java")]
         "java" => Lang::Java,
         #[cfg(feature = "csharp")]

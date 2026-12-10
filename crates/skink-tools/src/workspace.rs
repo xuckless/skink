@@ -1,11 +1,15 @@
 //! Running [`Op`]s: where file text comes from, how targets become
 //! positions, and how edits are written and checked.
 
+mod edits;
+mod nav;
+mod refactor;
+
 use crate::{Op, text};
 use serde_json::{Value, json};
 use skink_lsp::{
-    Diagnostic, FileOp, FormattingOptions, Location, LspProvider, Position, ServerStatus, Severity,
-    WorkspaceEdit,
+    Diagnostic, FileOp, FormattingOptions, Location, LspProvider, Position, Range, ServerStatus,
+    Severity, WorkspaceEdit,
 };
 use skink_syntax::{Lang, Symbol, language_for_path};
 use std::collections::{HashMap, HashSet};
@@ -141,6 +145,10 @@ struct Indexing {
     seen: bool,
     /// When `busy` last became empty.
     idle_since: Option<Instant>,
+    /// When a run last started a server: it is cold from then on, however
+    /// long the workspace has been around (shared servers start on first
+    /// use).
+    started: Option<Instant>,
 }
 
 /// A position in a file, resolved from a target.
@@ -332,6 +340,13 @@ impl Workspace {
         if self.held(p).is_some() {
             return Ok(());
         }
+        if matches!(lsp.status(p), ServerStatus::NotStarted) {
+            // Opening the file starts its server: wait for that one.
+            let mut ix = self.indexing.lock().unwrap_or_else(|e| e.into_inner());
+            ix.started = Some(Instant::now());
+            ix.seen = false;
+            ix.idle_since = None;
+        }
         self.give(lsp, p, text).map_err(|e| e.to_string())
     }
 
@@ -388,6 +403,7 @@ impl Workspace {
         let deadline = Instant::now() + INDEX_MAX;
         loop {
             let mut ix = self.indexing.lock().unwrap_or_else(|e| e.into_inner());
+            let since = ix.started.map_or(since, |s| s.max(since));
             for ev in lsp.poll_events() {
                 if let skink_lsp::LspEvent::Progress {
                     token, title, done, ..
@@ -668,8 +684,37 @@ impl Workspace {
 
     pub fn run(&self, op: &Op) -> Result<Outcome, String> {
         match op {
+            Op::Map {
+                paths,
+                depth,
+                limit,
+            } => self.map(paths, depth.unwrap_or(2), limit.unwrap_or(12_000)),
             Op::Outline { path } => self.outline(&self.path(path)),
-            Op::Show { target } => self.show(target),
+            Op::Show { target, also } => {
+                let all: Vec<&str> = std::iter::once(target.as_str())
+                    .chain(also.iter().map(String::as_str))
+                    .collect();
+                self.show_all(&all)
+            }
+            Op::Callers { target, limit } => {
+                self.calls(target, skink_lsp::CallWay::Incoming, limit.unwrap_or(100))
+            }
+            Op::Calls { target, limit } => {
+                self.calls(target, skink_lsp::CallWay::Outgoing, limit.unwrap_or(100))
+            }
+            Op::Impls { target, limit } => self.impls(target, limit.unwrap_or(100)),
+            Op::Insert {
+                target,
+                text,
+                at,
+                dry_run,
+            } => self.insert(target, text, *at, *dry_run),
+            Op::Signature {
+                target,
+                params,
+                dry_run,
+            } => self.signature(target, params, *dry_run),
+            Op::Move { from, to, dry_run } => self.move_to(from, to, *dry_run),
             Op::Find { name, kind, limit } => self.find(name, kind.as_deref(), limit.unwrap_or(50)),
             Op::Def { target } => {
                 let s = self.resolve(target)?;
@@ -680,7 +725,8 @@ impl Workspace {
                     self.asking(|| lsp.definition(&s.path, pos).map_err(|e| e.to_string()))?;
                 self.locations(
                     &locs,
-                    &format!("definition of `{}`", s.name_or(&s.text)),
+                    ("definition", "definitions"),
+                    &format!("of `{}`", s.name_or(&s.text)),
                     50,
                 )
             }
@@ -695,7 +741,8 @@ impl Workspace {
                 })?;
                 self.locations(
                     &locs,
-                    &format!("references to `{}`", s.name_or(&s.text)),
+                    ("reference", "references"),
+                    &format!("to `{}`", s.name_or(&s.text)),
                     limit.unwrap_or(200),
                 )
             }
@@ -763,27 +810,7 @@ impl Workspace {
                 new,
                 all,
                 dry_run,
-            } => {
-                let p = self.path(path);
-                let before = self.text(&p)?;
-                let shown = self.show_path(&p);
-                let found = match old.is_empty() {
-                    true => 0,
-                    false => before.matches(old.as_str()).count(),
-                };
-                match (found, *all) {
-                    (0, _) => Err(format!(
-                        "{shown}: the old text is not in the file (it must match exactly, whitespace included)"
-                    )),
-                    (1, _) | (_, true) => {
-                        let after = before.replace(old.as_str(), new);
-                        self.write(vec![(p, before, after)], *dry_run)
-                    }
-                    (n, false) => Err(format!(
-                        "{shown}: the old text is there {n} times: give more of the text around it, or --all"
-                    )),
-                }
-            }
+            } => self.edit(path, old, new, *all, *dry_run),
             Op::Search {
                 pattern,
                 paths,
@@ -889,39 +916,6 @@ impl Workspace {
             .map(|(p, s, q)| json!({"path": self.show_path(p), "line": s.name_line + 1, "kind": s.kind, "name": q}))
             .collect();
         Ok(Outcome::new(out, json!({ "definitions": data })))
-    }
-
-    fn locations(&self, locs: &[Location], what: &str, limit: usize) -> Result<Outcome, String> {
-        let mut locs = locs.to_vec();
-        locs.sort_by(|a, b| (&a.path, a.range.start.line).cmp(&(&b.path, b.range.start.line)));
-        locs.dedup();
-        let mut out = format!("{} {what}\n", locs.len());
-        let mut texts: HashMap<PathBuf, String> = HashMap::new();
-        let mut data = Vec::new();
-        for l in locs.iter().take(limit) {
-            let t = texts
-                .entry(l.path.clone())
-                .or_insert_with(|| self.text(&l.path).unwrap_or_default());
-            let line = text::line(t, l.range.start.line).trim();
-            let at = format!(
-                "{}:{}:{}",
-                self.show_path(&l.path),
-                l.range.start.line + 1,
-                l.range.start.col + 1
-            );
-            out.push_str(&format!("{at}  {line}\n"));
-            data.push(json!({"at": at, "line": line}));
-        }
-        if locs.len() > limit {
-            out.push_str(&format!(
-                "... {} more (raise --limit)\n",
-                locs.len() - limit
-            ));
-        }
-        Ok(Outcome::new(
-            out,
-            json!({ "locations": data, "total": locs.len() }),
-        ))
     }
 
     fn diagnostics(&self, paths: &[String], wait: Option<f64>) -> Result<Outcome, String> {
@@ -1260,26 +1254,41 @@ impl Spot {
 
 /// Symbols called `name`; `A::b` (or `A.b`) also needs a parent called `A`.
 fn matching<'s>(symbols: &'s [Symbol], name: &str) -> Vec<&'s Symbol> {
-    let parts: Vec<&str> = name
-        .split("::")
-        .flat_map(|p| p.split('.'))
-        .map(bare)
-        .filter(|p| !p.is_empty())
-        .collect();
+    let parts = parts_of(name);
     let Some((last, parents)) = parts.split_last() else {
         return Vec::new();
     };
     symbols
         .iter()
         .enumerate()
-        .filter(|(_, s)| bare(&s.name) == *last)
-        .filter(|(i, _)| {
+        .filter(|(i, s)| {
+            // A definition's name may carry its owners too (C++
+            // `Type::method` written outside the class).
+            let own = parts_of(&s.name);
+            let Some((name, owners)) = own.split_last() else {
+                return false;
+            };
+            if name != last {
+                return false;
+            }
             let chain = ancestors(symbols, *i);
+            let mut path = chain
+                .iter()
+                .flat_map(|a| parts_of(&a.name))
+                .chain(owners.iter().copied());
             // Parents in order, not necessarily adjacent.
-            let mut it = chain.iter();
-            parents.iter().all(|p| it.any(|a| bare(&a.name) == *p))
+            parents.iter().all(|p| path.any(|a| a == *p))
         })
         .map(|(_, s)| s)
+        .collect()
+}
+
+/// `a::B.c` as `[a, B, c]`, each part bare.
+fn parts_of(name: &str) -> Vec<&str> {
+    name.split("::")
+        .flat_map(|p| p.split('.'))
+        .map(bare)
+        .filter(|p| !p.is_empty())
         .collect()
 }
 

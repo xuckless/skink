@@ -7,10 +7,10 @@
 
 use skink_core::Backend;
 use skink_lsp::{
-    CodeAction, ColorAt, CompletionItem, Diagnostic, DocumentSymbol, FormattingOptions, GotoKind,
-    Highlight, Hover, InlayHint, InlineCompletion, Location, LspError, LspEvent, LspProvider,
-    Position, Range, Result, SemanticToken, ServerCommand, ServerStatus, SignatureHelp, SymbolInfo,
-    TextEdit, WorkspaceEdit,
+    Call, CallWay, CodeAction, ColorAt, CompletionItem, Diagnostic, DocumentSymbol,
+    FormattingOptions, GotoKind, Highlight, Hover, InlayHint, InlineCompletion, Location, LspError,
+    LspEvent, LspProvider, Position, Range, Result, SemanticToken, ServerCommand, ServerStatus,
+    SignatureHelp, SymbolInfo, TextEdit, WorkspaceEdit,
 };
 use std::{
     collections::HashMap,
@@ -237,6 +237,10 @@ impl LspProvider for FallbackLsp {
 
     fn inlay_hints(&self, path: &Path, range: Range) -> Result<Vec<InlayHint>> {
         self.call(path, |p| p.inlay_hints(path, range))
+    }
+
+    fn calls(&self, path: &Path, pos: Position, way: CallWay) -> Result<Vec<Call>> {
+        self.call(path, |p| p.calls(path, pos, way))
     }
 
     // Extras on screen: not worth moving a file off the host for.

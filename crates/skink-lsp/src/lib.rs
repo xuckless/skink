@@ -114,6 +114,10 @@ pub trait LspProvider: Send + Sync {
     fn workspace_symbols(&self, _path: &Path, _query: &str) -> Result<Vec<SymbolInfo>> {
         Err(LspError::Unsupported("workspace symbols"))
     }
+    /// Callers or callees of the function at `pos` (call hierarchy).
+    fn calls(&self, _path: &Path, _pos: Position, _way: CallWay) -> Result<Vec<Call>> {
+        Err(LspError::Unsupported("call hierarchy"))
+    }
     fn inlay_hints(&self, _path: &Path, _range: Range) -> Result<Vec<InlayHint>> {
         Err(LspError::Unsupported("inlay hints"))
     }
@@ -531,6 +535,10 @@ impl LspProvider for LocalLsp {
 
     fn inlay_hints(&self, path: &Path, range: Range) -> Result<Vec<InlayHint>> {
         self.query(path, "inlayHintProvider", |c| c.inlay_hints(path, range))
+    }
+
+    fn calls(&self, path: &Path, pos: Position, way: CallWay) -> Result<Vec<Call>> {
+        self.offered(path, "callHierarchyProvider", |c| c.calls(path, pos, way))
     }
 
     fn folding_ranges(&self, path: &Path) -> Result<Vec<FoldingRange>> {

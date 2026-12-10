@@ -993,6 +993,26 @@ impl LspClient {
             .notify("workspace/didRenameFiles", rename_params(renames))
     }
 
+    /// The callers or callees of the function at `pos`: the server's call
+    /// hierarchy item for it first, then its calls.
+    pub fn calls(&self, path: &Path, pos: Position, way: CallWay) -> Result<Pending<Vec<Call>>> {
+        let (_, params) = self.pos_params(path, pos)?;
+        let items = self
+            .request_raw("textDocument/prepareCallHierarchy", params)?
+            .wait(self.timeout())?;
+        let Some(item) = items.as_array().and_then(|a| a.first()).cloned() else {
+            return Err(LspError::Unsupported("no function at this position"));
+        };
+        let from = item["uri"].as_str().unwrap_or_default().to_owned();
+        let method = match way {
+            CallWay::Incoming => "callHierarchy/incomingCalls",
+            CallWay::Outgoing => "callHierarchy/outgoingCalls",
+        };
+        self.request_with(method, json!({ "item": item }), move |v, sh| {
+            sh.with_resolver(|r| wire::calls(r, &from, way, v))
+        })
+    }
+
     pub fn workspace_symbols(&self, query: &str) -> Result<Pending<Vec<SymbolInfo>>> {
         self.request_with("workspace/symbol", json!({"query": query}), |v, sh| {
             sh.with_resolver(|r| wire::workspace_symbols(r, v))

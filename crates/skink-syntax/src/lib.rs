@@ -25,6 +25,7 @@
 //! installed from packages at run time ([`register_grammar`]). Injection queries highlight embedded code (Markdown fences and
 //! inline markup, HTML `<script>`/`<style>`, Svelte, PHP, Lua).
 
+pub mod calls;
 #[cfg(feature = "wasm")]
 mod dynlang;
 mod highlighter;

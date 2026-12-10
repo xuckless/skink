@@ -347,6 +347,61 @@ pub(crate) fn resolved_documentation(v: &Value) -> Option<String> {
 
 // ---- workspace symbols, code actions, inlay hints ---------------------------------
 
+/// `callHierarchy/incomingCalls` / `outgoingCalls`; `from` is the uri of
+/// the item asked about (outgoing call sites are in it).
+pub(crate) fn calls(res: &mut Resolver, from: &str, way: CallWay, v: Value) -> Result<Vec<Call>> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Item {
+        name: String,
+        detail: Option<String>,
+        uri: String,
+        selection_range: WRange,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct W {
+        from: Option<Item>,
+        to: Option<Item>,
+        from_ranges: Vec<WRange>,
+    }
+    let Some(list) = parse_opt::<Vec<W>>(v, "calls")? else {
+        return Ok(vec![]);
+    };
+    let mut out = Vec::new();
+    for w in list {
+        let Some(item) = w.from.or(w.to) else {
+            continue;
+        };
+        let sites_uri = match way {
+            CallWay::Incoming => item.uri.as_str(),
+            CallWay::Outgoing => from,
+        };
+        let (Some(path), Some(sites_path)) = (uri_to_path(&item.uri), uri_to_path(sites_uri))
+        else {
+            continue;
+        };
+        let sites = w
+            .from_ranges
+            .iter()
+            .map(|r| Location {
+                path: sites_path.clone(),
+                range: res.range(sites_uri, r),
+            })
+            .collect();
+        out.push(Call {
+            at: Location {
+                path,
+                range: res.range(&item.uri, &item.selection_range),
+            },
+            name: item.name,
+            detail: item.detail,
+            sites,
+        });
+    }
+    Ok(out)
+}
+
 pub(crate) fn workspace_symbols(res: &mut Resolver, v: Value) -> Result<Vec<SymbolInfo>> {
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]

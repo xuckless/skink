@@ -394,6 +394,29 @@ pub enum GotoKind {
     Implementation,
 }
 
+/// Which calls of a function to list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CallWay {
+    /// The functions that call it.
+    Incoming,
+    /// The functions it calls.
+    Outgoing,
+}
+
+/// One function in a call hierarchy: a caller (incoming) or a callee
+/// (outgoing) of the function asked about.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Call {
+    pub name: String,
+    /// Signature or container, as the server words it.
+    pub detail: Option<String>,
+    /// Where its name is.
+    pub at: Location,
+    /// The calls: in the caller (incoming) or in the function asked
+    /// about (outgoing).
+    pub sites: Vec<Location>,
+}
+
 /// A symbol found by `workspace/symbol`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SymbolInfo {

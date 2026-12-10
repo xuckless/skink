@@ -7,13 +7,19 @@ search and rewrite, and an answer after every edit that says which errors it
 added or fixed.
 
 ```
+skink code map src                         # every file's definitions, one line each
 skink code outline src/lib.rs              # what is in a file, with line ranges
-skink code show 'src/lib.rs#Parser::next'  # one definition, numbered
+skink code show 'src/lib.rs#Parser::next' 'src/lib.rs#Token'  # definitions, numbered
 skink code find Parser                     # where things are defined (no server needed)
-skink code refs 'src/lib.rs#Parser::next'  # every use (language server)
+skink code refs 'src/lib.rs#Parser::next'  # every use, grouped by file, with the enclosing definition
+skink code callers 'src/lib.rs#Parser::next'   # who calls it (calls: what it calls)
+skink code impls 'src/lib.rs#Visitor'      # implementations of a trait, interface or method
 skink code rename 'src/lib.rs#next' advance
 skink code replace 'src/lib.rs#next' < new_next.rs
+skink code insert 'src/lib.rs#Parser' --into < method.rs
 skink code edit src/lib.rs --old 'n += 1' --new 'n += 2'
+skink code signature 'src/lib.rs#parse' 'input, opts: Opts := Opts::default()'
+skink code move 'src/lib.rs#Token' src/token.rs
 skink code search 'unwrap_or(Vec::new())' src --lang rust
 skink code rewrite 'unwrap_or(Vec::new())' 'unwrap_or_default()' src
 skink code diagnostics src/lib.rs
@@ -47,6 +53,29 @@ Lines and columns are 1-based, columns count characters.
 | a str_replace edit, then a build to see if it broke | `edit PATH --old … --new …` | one step: the text must be there exactly once (or `--all`), and the answer lists the problems it added or fixed |
 | regex rewrites of code | `search` / `rewrite` | patterns match syntax (`$X` one node, `$$$X` any number), not text |
 | a compiler run after each edit | the answer to the edit | rename, replace, rewrite and format wait for the servers and report new and fixed problems |
+| reading every file to learn a codebase | `map` | names and nesting of every definition, about 3% of the source's size |
+| grepping for a function's name to find its callers | `callers`, `calls` | call hierarchy from the server; only calls, each under the function it is in |
+| editing each call by hand after reordering or adding a parameter | `signature` | the definition and every call change together; what it cannot change is listed |
+| cutting a definition, pasting it elsewhere, then fixing imports | `move` | the server's import fixes are applied, and uses that no longer resolve are listed |
+
+## Refactorings
+
+`signature TARGET SPEC` changes a function's parameters and every call.
+`SPEC` lists the new parameters by name, in their new order: a name that was
+there keeps its argument at each call, a name left out drops it, and
+`SOURCE := VALUE` adds a parameter with `VALUE` passed at every call. A
+receiver (`self`, `&mut self`) stays first. Calls it cannot rewrite safely
+(spread arguments, an argument missing before one that is given, a function
+passed as a value) are listed to change by hand.
+
+`move TARGET DEST` moves a definition to the end of another file, or a whole
+file to a new path (the server updates imports where it can, as for a rename
+in a file tree). After moving a definition, the servers' import quick fixes
+are applied in the files that used it, and the answer lists what is still
+broken: errors, and files where fewer uses resolve to it than before (it may
+need to be made public).
+
+Both take `--dry-run`.
 
 ## Inside Skink
 
