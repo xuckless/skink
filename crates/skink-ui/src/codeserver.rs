@@ -46,6 +46,13 @@ pub(crate) struct Spot {
     name: String,
 }
 
+/// This binary's file (size, modified): a rebuild or upgrade with the same
+/// version number is another server.
+fn build() -> Option<(u64, std::time::SystemTime)> {
+    let m = std::fs::metadata(std::env::current_exe().ok()?).ok()?;
+    Some((m.len(), m.modified().ok()?))
+}
+
 impl Spot {
     /// In the per-user runtime folder (`$XDG_RUNTIME_DIR/skink`, else the
     /// state folder's `run`), private to the user.
@@ -65,6 +72,7 @@ impl Spot {
             .unwrap_or_else(|_| root.to_path_buf())
             .hash(&mut h);
         env!("CARGO_PKG_VERSION").hash(&mut h);
+        build().hash(&mut h);
         Spot {
             dir,
             name: format!("code-{:016x}", h.finish()),
@@ -283,6 +291,7 @@ fn serve(
     let server = handoff::Server::start(&spot.dir, wake.clone())?;
     spot.announce(&server)?;
     let shared = Shared::new();
+    let built = build();
     let busy = Arc::new(AtomicUsize::new(0));
     let last = Arc::new(Mutex::new(Instant::now()));
     let since = |last: &Mutex<Instant>| last.lock().map_or(Duration::ZERO, |t| t.elapsed());
@@ -336,7 +345,9 @@ fn serve(
         }
         let quiet = since(&last);
         let unused = busy.load(Ordering::SeqCst) == 0;
-        if unused && (quiet >= idle || !spot.announced(&server.token)) {
+        // Replaced by a rebuild or upgrade: callers now look for another.
+        let replaced = build() != built;
+        if unused && (quiet >= idle || replaced || !spot.announced(&server.token)) {
             break;
         }
         let wait = idle

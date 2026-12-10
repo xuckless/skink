@@ -280,7 +280,7 @@ pub const TOOLS: &[Tool] = &[
             opt(
                 "limit",
                 Kind::Number,
-                "at most this many characters (default 12000)",
+                "at most this many files (default: as many as fit in about 12000 characters)",
             ),
         ],
         needs: Needs::Files,

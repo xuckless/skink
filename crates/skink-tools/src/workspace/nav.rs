@@ -293,13 +293,15 @@ impl Workspace {
         )
     }
 
-    /// Each file's definitions on one line.
+    /// Each file's definitions on one line: `files` of them, else as many
+    /// as fit in a few thousand tokens (always one).
     pub(super) fn map(
         &self,
         paths: &[String],
         depth: usize,
-        limit: usize,
+        files: Option<usize>,
     ) -> Result<Outcome, String> {
+        const CHARS: usize = 12_000;
         let mut out = String::new();
         let mut data = Vec::new();
         let mut left = 0;
@@ -307,6 +309,11 @@ impl Workspace {
             let Some(lang) = language_for_path(&p) else {
                 continue;
             };
+            if files.is_some_and(|n| data.len() >= n) {
+                // Counted, not read.
+                left += 1;
+                continue;
+            }
             let Ok(text) = self.text(&p) else { continue };
             let symbols = skink_syntax::outline(lang, &text);
             if symbols.is_empty() {
@@ -318,7 +325,7 @@ impl Workspace {
                 text.lines().count(),
                 nested(&symbols, None, depth.max(1))
             );
-            if out.len() + line.len() > limit {
+            if files.is_none() && !data.is_empty() && out.len() + line.len() > CHARS {
                 left += 1;
                 continue;
             }

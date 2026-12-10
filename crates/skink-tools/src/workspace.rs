@@ -701,7 +701,7 @@ impl Workspace {
                 paths,
                 depth,
                 limit,
-            } => self.map(paths, depth.unwrap_or(2), limit.unwrap_or(12_000)),
+            } => self.map(paths, depth.unwrap_or(2), *limit),
             Op::Outline { path } => self.outline(&self.path(path)),
             Op::Show { target, also } => {
                 let all: Vec<&str> = std::iter::once(target.as_str())
