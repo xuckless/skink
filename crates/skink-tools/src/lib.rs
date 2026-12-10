@@ -16,7 +16,7 @@
 mod text;
 mod workspace;
 
-pub use workspace::{Held, Outcome, Warmth, Workspace};
+pub use workspace::{Held, Outcome, Shared, Warmth, Workspace};
 
 use serde::Deserialize;
 use serde_json::{Map, Value};
@@ -504,8 +504,11 @@ pub fn help() -> String {
     let mut out = String::from(
         "usage: skink code TOOL ARGS... [--json]\n\
          Code tools for agents and scripts. Inside a Skink terminal they use the\n\
-         editor's open files and warm language servers; elsewhere Skink starts\n\
-         the servers itself. `skink mcp` offers the same tools over MCP.\n\n",
+         editor's open files and warm language servers. Elsewhere every run in a\n\
+         project shares one code server that keeps the language servers warm\n\
+         (started on first use, stops after 20 idle minutes; `skink code --stop`\n\
+         stops it, SKINK_CODE_SERVER=off runs each call on its own).\n\
+         `skink mcp` offers the same tools over MCP.\n\n",
     );
     for t in TOOLS {
         let args: Vec<String> = t

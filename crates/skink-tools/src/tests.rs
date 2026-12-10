@@ -194,7 +194,8 @@ impl LspProvider for Fake {
     fn did_save(&self, _: &Path) -> Result<()> {
         Ok(())
     }
-    fn did_close(&self, _: &Path) -> Result<()> {
+    fn did_close(&self, p: &Path) -> Result<()> {
+        self.texts.lock().unwrap().remove(p);
         Ok(())
     }
     fn hover(&self, _: &Path, _: Position) -> Result<Option<Hover>> {
@@ -337,6 +338,32 @@ fn server_answers_come_with_their_lines_and_edits_report_new_problems() {
         e.is_ok_and(|t| t == "nothing to change\n"),
         "the editor's text is read"
     );
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn shared_servers_get_the_disk_text_and_close_files_after_the_last_run() {
+    let d = project("shared", &[("src/lib.rs", LIB)]);
+    let fake = Arc::new(Fake {
+        texts: Mutex::new(HashMap::new()),
+    });
+    let mut shared = crate::Shared::new();
+    shared.since =
+        (shared.since.checked_sub(std::time::Duration::from_secs(60))).unwrap_or(shared.since);
+    let lib = d.join("src/lib.rs");
+    let text = |f: &Fake| f.texts.lock().unwrap().get(&lib).cloned();
+    let a = ws(&d, Some(fake.clone())).sharing(&shared);
+    let b = ws(&d, Some(fake.clone())).sharing(&shared);
+    run(&a, "hover", json!({"target": "src/lib.rs#bump"})).unwrap();
+    run(&b, "hover", json!({"target": "src/lib.rs#bump"})).unwrap();
+    // Another agent edits the file: the next run sends what is on disk.
+    std::fs::write(&lib, LIB.replace("n += 1", "n += 2")).unwrap();
+    run(&b, "hover", json!({"target": "src/lib.rs#bump"})).unwrap();
+    assert!(text(&fake).unwrap().contains("n += 2"));
+    drop(a);
+    assert!(text(&fake).is_some(), "b still uses it");
+    drop(b);
+    assert_eq!(text(&fake), None, "closed: the server reads the disk again");
     let _ = std::fs::remove_dir_all(&d);
 }
 

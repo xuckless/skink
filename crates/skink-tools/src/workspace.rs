@@ -70,10 +70,66 @@ pub struct Workspace {
     warmth: Warmth,
     /// Files open in the editor, by canonical path.
     held: HashMap<PathBuf, Held>,
-    /// Files this workspace opened in the language servers.
-    synced: Mutex<HashSet<PathBuf>>,
+    /// Files open in the language servers, with every workspace using them.
+    docs: Arc<Mutex<HashMap<PathBuf, OpenDoc>>>,
+    /// The ones this workspace uses.
+    mine: Mutex<HashSet<PathBuf>>,
+    life: DocLife,
     /// What cold servers report doing (their events are ours to read).
-    indexing: Mutex<Indexing>,
+    indexing: Arc<Mutex<Indexing>>,
+}
+
+/// How long files stay open in the language servers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DocLife {
+    /// Until the process ends: the editor's servers, or one run's own.
+    Process,
+    /// While a run uses them: servers shared by many callers (`skink code`
+    /// server), which must read every other file from disk, as it is now.
+    Run,
+}
+
+/// A file open in the language servers.
+struct OpenDoc {
+    /// The path it was opened under.
+    path: PathBuf,
+    /// Workspaces using it.
+    users: usize,
+    /// The text the servers have.
+    hash: u64,
+}
+
+/// Language servers shared by the workspaces of many runs, one per call
+/// (`skink code --serve`): files open in them and what they are doing.
+#[derive(Clone)]
+pub struct Shared {
+    docs: Arc<Mutex<HashMap<PathBuf, OpenDoc>>>,
+    indexing: Arc<Mutex<Indexing>>,
+    /// When the servers were started.
+    pub(crate) since: Instant,
+}
+
+impl Shared {
+    pub fn new() -> Self {
+        Shared {
+            docs: Arc::default(),
+            indexing: Arc::default(),
+            since: Instant::now(),
+        }
+    }
+}
+
+impl Default for Shared {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+fn hash_of(text: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    text.hash(&mut h);
+    h.finish()
 }
 
 /// Work-done progress of servers this workspace started.
@@ -140,9 +196,23 @@ impl Workspace {
             lsp,
             warmth,
             held: HashMap::new(),
-            synced: Mutex::new(HashSet::new()),
-            indexing: Mutex::new(Indexing::default()),
+            docs: Arc::default(),
+            mine: Mutex::default(),
+            life: DocLife::Process,
+            indexing: Arc::default(),
         }
+    }
+
+    /// Run on servers shared with other workspaces: files are open only
+    /// while a workspace uses them.
+    pub fn sharing(mut self, shared: &Shared) -> Self {
+        self.docs = shared.docs.clone();
+        self.indexing = shared.indexing.clone();
+        self.warmth = Warmth::Cold {
+            since: shared.since,
+        };
+        self.life = DocLife::Run;
+        self
     }
 
     /// The editor's open files (any path; they are made canonical).
@@ -255,17 +325,43 @@ impl Workspace {
         }
     }
 
-    /// Make sure the server knows the file. The editor's files it knows.
+    /// Make sure the server has the file as `text` (what is on disk now).
+    /// The editor's files it knows.
     fn sync(&self, p: &Path, text: &str) -> Result<(), String> {
         let lsp = self.lsp(p)?;
         if self.held(p).is_some() {
             return Ok(());
         }
+        self.give(lsp, p, text).map_err(|e| e.to_string())
+    }
+
+    /// Open `p` in the servers as `text`, or send `text` if they have
+    /// another; count this workspace as a user.
+    fn give(&self, lsp: &dyn LspProvider, p: &Path, text: &str) -> skink_lsp::Result<()> {
         let key = canonical(p);
-        let mut synced = self.synced.lock().unwrap_or_else(|e| e.into_inner());
-        if !synced.contains(&key) {
-            lsp.did_open(p, text).map_err(|e| e.to_string())?;
-            synced.insert(key);
+        let hash = hash_of(text);
+        let mut docs = self.docs.lock().unwrap_or_else(|e| e.into_inner());
+        match docs.get_mut(&key) {
+            None => {
+                lsp.did_open(p, text)?;
+                docs.insert(
+                    key.clone(),
+                    OpenDoc {
+                        path: p.to_path_buf(),
+                        users: 0,
+                        hash,
+                    },
+                );
+            }
+            Some(d) if d.hash != hash => {
+                lsp.did_change(&d.path, text)?;
+                d.hash = hash;
+            }
+            Some(_) => {}
+        }
+        let mut mine = self.mine.lock().unwrap_or_else(|e| e.into_inner());
+        if let (true, Some(d)) = (mine.insert(key.clone()), docs.get_mut(&key)) {
+            d.users += 1;
         }
         Ok(())
     }
@@ -275,23 +371,19 @@ impl Workspace {
         let Some(lsp) = self.lsp.as_deref() else {
             return;
         };
-        let key = canonical(p);
-        let mut synced = self.synced.lock().unwrap_or_else(|e| e.into_inner());
-        let known = synced.contains(&key) || self.held(p).is_some();
-        let _ = match known {
-            true => lsp.did_change(p, text),
-            false => lsp.did_open(p, text).inspect(|()| {
-                synced.insert(key);
-            }),
+        let _ = match self.held(p) {
+            Some(_) => lsp.did_change(p, text),
+            None => self.give(lsp, p, text),
         };
         let _ = lsp.did_save(p);
     }
 
     /// Cold servers: wait until they have finished indexing (their
     /// `$/progress` reports went quiet), or said nothing for a moment.
-    fn wait_indexed(&self) {
+    /// Answers when they became ready (long ago for shared servers).
+    fn wait_indexed(&self) -> Instant {
         let (Warmth::Cold { since }, Some(lsp)) = (self.warmth, self.lsp.as_deref()) else {
-            return;
+            return Instant::now();
         };
         let deadline = Instant::now() + INDEX_MAX;
         loop {
@@ -319,12 +411,14 @@ impl Workspace {
                 false => ix.idle_since = None,
             }
             let quiet = ix.idle_since.is_some_and(|t| t.elapsed() >= SETTLED);
-            let done = match ix.seen {
-                true => quiet,
-                false => since.elapsed() >= ANNOUNCE,
+            let (done, ready) = match ix.seen {
+                true => (quiet, ix.idle_since),
+                false => (since.elapsed() >= ANNOUNCE, Some(since + ANNOUNCE)),
             };
-            if done || Instant::now() > deadline {
-                return;
+            match (done, ready) {
+                (true, Some(at)) => return at,
+                _ if Instant::now() > deadline => return Instant::now(),
+                _ => {}
             }
             drop(ix);
             std::thread::sleep(Duration::from_millis(100));
@@ -334,8 +428,7 @@ impl Workspace {
     /// Ask, and ask again for a while when cold servers answer nothing or
     /// "content modified" right after indexing.
     fn asking<T>(&self, mut ask: impl FnMut() -> Result<Vec<T>, String>) -> Result<Vec<T>, String> {
-        self.wait_indexed();
-        let ready = Instant::now();
+        let ready = self.wait_indexed();
         loop {
             let got = ask();
             let retry = match (&got, self.warmth) {
@@ -1209,4 +1302,27 @@ fn qualified(symbols: &[Symbol], s: &Symbol) -> String {
         .collect();
     parts.push(&s.name);
     parts.join("::")
+}
+
+impl Drop for Workspace {
+    /// Shared servers: close the files no other workspace uses, so the
+    /// servers read them from disk again.
+    fn drop(&mut self) {
+        let (DocLife::Run, Some(lsp)) = (self.life, self.lsp.as_deref()) else {
+            return;
+        };
+        let mine = std::mem::take(self.mine.get_mut().unwrap_or_else(|e| e.into_inner()));
+        let mut docs = self.docs.lock().unwrap_or_else(|e| e.into_inner());
+        for key in mine {
+            let Some(d) = docs.get_mut(&key) else {
+                continue;
+            };
+            d.users = d.users.saturating_sub(1);
+            if d.users == 0
+                && let Some(d) = docs.remove(&key)
+            {
+                let _ = lsp.did_close(&d.path);
+            }
+        }
+    }
 }

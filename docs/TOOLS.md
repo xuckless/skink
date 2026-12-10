@@ -61,9 +61,22 @@ ask the running editor:
 - `open TARGET` shows a place to the user, `selection` returns what the user
   is looking at (file, cursor, selected text).
 
-Elsewhere the tools start the language servers themselves (the ones Skink
-would use, with your settings and packages) and stop them when done. The
-first call that needs a server waits until it has indexed the project.
+Elsewhere every call in a project goes to the project's code server, which
+holds the language servers (the ones Skink would use, with your settings and
+packages). The first call starts it in the background; the first call that
+needs a language server waits until it has indexed the project, later calls
+from any agent find it warm. Twenty subagents on one Rust project share one
+rust-analyzer.
+
+- Files are open in the language servers only while a call uses them, with
+  the text on disk then: edits made by other tools, agents or `git` are seen
+  by the next call, as an editor's servers would see them.
+- It stops after 20 minutes without calls; `skink code --stop` stops it now.
+- One server per project root (the nearest `.git`) and Skink version; it is
+  found through a file in `$XDG_RUNTIME_DIR/skink` (else Skink's state
+  folder, `run/`), with its log beside it.
+- `SKINK_CODE_SERVER=off` runs each call in its own process, with its own
+  language servers.
 
 ## MCP
 

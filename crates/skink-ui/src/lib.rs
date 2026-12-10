@@ -17,6 +17,7 @@ mod autosave;
 pub mod bigfile;
 mod catalog;
 mod clip;
+mod codeserver;
 mod commands;
 mod compare;
 mod context;

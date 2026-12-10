@@ -7,7 +7,9 @@
 //! Inside one of Skink's terminal tabs (`SKINK_IPC` is set) the command line
 //! and the MCP server ask the running editor, which answers from its open
 //! buffers with its warm language servers and reloads what an edit changed.
-//! Elsewhere they start the language servers themselves.
+//! Elsewhere they ask the project's code server (codeserver.rs), started on
+//! first use, so many agents share one set of language servers; without
+//! one they start the servers themselves.
 
 use crate::handoff::{self, Reply, ToolAnswer, ToolCall};
 use crate::{App, Tab};
@@ -44,7 +46,7 @@ impl Default for ToolJobs {
     }
 }
 
-fn answer(r: Result<Outcome, String>) -> (ToolAnswer, Vec<PathBuf>) {
+pub(crate) fn answer(r: Result<Outcome, String>) -> (ToolAnswer, Vec<PathBuf>) {
     match r {
         Ok(o) => (
             ToolAnswer::Done {
@@ -204,27 +206,32 @@ impl App {
 /// would be (settings, packages) for the project around `cwd`.
 pub(crate) fn headless(cwd: &Path) -> Workspace {
     let root = crate::find_project_root(cwd);
+    Workspace::new(
+        root.clone(),
+        cwd.to_path_buf(),
+        Some(headless_lsp(&root)),
+        Warmth::Cold {
+            since: std::time::Instant::now(),
+        },
+    )
+}
+
+/// Skink's own language servers for `root`, configured as the editor's
+/// would be (settings, packages); started on first use.
+pub(crate) fn headless_lsp(root: &Path) -> std::sync::Arc<dyn skink_lsp::LspProvider> {
     let mut app = App::new(
         skink_core::Editor::new(skink_core::Buffer::empty()),
         skink_config::Keymap::defaults(),
         skink_core::Backend::Local,
     );
-    app.set_tree_root(root.clone(), false);
+    app.set_tree_root(root.to_path_buf(), false);
     let _ = app.load_user_config();
     app.load_packages();
     let opts = skink_host::ProviderOptions {
         languages: Some(app.lsp_languages()),
         ..Default::default()
     };
-    let p = skink_host::providers_with(&root, |k| std::env::var(k).ok(), &opts);
-    Workspace::new(
-        root,
-        cwd.to_path_buf(),
-        Some(p.lsp),
-        Warmth::Cold {
-            since: std::time::Instant::now(),
-        },
-    )
+    skink_host::providers_with(root, |k| std::env::var(k).ok(), &opts).lsp
 }
 
 /// Where tools run from this process.
@@ -234,14 +241,31 @@ enum Runner {
         endpoint: handoff::Endpoint,
         token: String,
     },
+    /// The project's code server, shared with every other run.
+    Shared {
+        endpoint: handoff::Endpoint,
+        token: String,
+        root: PathBuf,
+    },
     /// Here, with servers started on first use.
     Here(Option<Box<Workspace>>),
 }
 
 impl Runner {
-    fn new() -> Runner {
-        match handoff::Endpoint::from_env() {
-            Some((endpoint, token)) => Runner::Editor { endpoint, token },
+    fn new(cwd: &Path) -> Runner {
+        if let Some((endpoint, token)) = handoff::Endpoint::from_env() {
+            return Runner::Editor { endpoint, token };
+        }
+        let root = crate::find_project_root(cwd);
+        let server = crate::codeserver::wanted()
+            .then(|| crate::codeserver::connect(&root, crate::codeserver::Find::Running))
+            .flatten();
+        match server {
+            Some((endpoint, token)) => Runner::Shared {
+                endpoint,
+                token,
+                root,
+            },
             None => Runner::Here(None),
         }
     }
@@ -251,17 +275,46 @@ impl Runner {
     }
 
     fn run(&mut self, name: &str, args: &Value, cwd: &Path) -> ToolAnswer {
+        let call = |token: &str| ToolCall {
+            token: token.into(),
+            tool: name.into(),
+            args: args.clone(),
+            cwd: cwd.to_path_buf(),
+        };
         if let Runner::Editor { endpoint, token } = self {
-            let call = ToolCall {
-                token: token.clone(),
-                tool: name.into(),
-                args: args.clone(),
-                cwd: cwd.to_path_buf(),
-            };
-            match handoff::ask(endpoint, &call) {
+            match handoff::ask(endpoint, &call(token)) {
                 Ok(Reply::Tool(a)) => return a,
                 // An older Skink, or it went away: run here instead.
                 Ok(_) | Err(_) => *self = Runner::Here(None),
+            }
+        }
+        if let Runner::Shared {
+            endpoint,
+            token,
+            root,
+        } = self
+        {
+            let mut asked = handoff::ask(endpoint, &call(token));
+            if let Err(handoff::AskError::Unreachable(_)) = asked {
+                // It stopped (idle, or killed): start another.
+                let find = crate::codeserver::Find::Restart {
+                    dead: token.clone(),
+                };
+                let again = crate::codeserver::connect(root, find);
+                if let Some((e, t)) = again {
+                    asked = handoff::ask(&e, &call(&t));
+                    (*endpoint, *token) = (e, t);
+                }
+            }
+            match asked {
+                Ok(Reply::Tool(a)) => return a,
+                // Running it again could apply an edit twice.
+                Err(handoff::AskError::Lost(e)) => {
+                    return ToolAnswer::Failed(format!(
+                        "the code server stopped during the call: {e}"
+                    ));
+                }
+                Ok(_) | Err(handoff::AskError::Unreachable(_)) => *self = Runner::Here(None),
             }
         }
         let tool = skink_tools::tool(name);
@@ -292,6 +345,19 @@ pub fn code_main(args: &[String]) -> u8 {
         print!("{}", skink_tools::help());
         return 0;
     }
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    match (name.as_str(), rest) {
+        // Hidden: the shared code server, started by the first run.
+        ("--serve", [root]) => return crate::codeserver::serve_main(Path::new(root)),
+        ("--stop", []) => {
+            print!(
+                "{}",
+                crate::codeserver::stop(&crate::find_project_root(&cwd))
+            );
+            return 0;
+        }
+        _ => {}
+    }
     let Some(tool) = skink_tools::tool(name) else {
         eprintln!("skink code: unknown tool {name} (skink code --help lists them)");
         return 2;
@@ -312,8 +378,7 @@ pub fn code_main(args: &[String]) -> u8 {
             return 2;
         }
     };
-    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    match Runner::new().run(tool.name, &args, &cwd) {
+    match Runner::new(&cwd).run(tool.name, &args, &cwd) {
         ToolAnswer::Done { text, data } => {
             match json {
                 true => println!("{data}"),
@@ -394,7 +459,7 @@ fn mcp_answer(msg: &Value, runner: &mut Runner, cwd: &Path) -> Option<Value> {
 /// `skink mcp`: the tools as an MCP server on stdio.
 pub fn mcp_main(_args: &[String]) -> u8 {
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    let mut runner = Runner::new();
+    let mut runner = Runner::new(&cwd);
     let mut out = std::io::stdout().lock();
     for line in std::io::stdin().lock().lines() {
         let Ok(line) = line else { break };
