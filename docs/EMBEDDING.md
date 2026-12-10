@@ -23,7 +23,7 @@ without a bump; hosts ignore fields they do not know.
 1. Spawn `skink --embed`, with the working folder set to the project. Paths
    on the command line open as in a terminal; with no path inside a project,
    the project's last session is restored.
-2. Skink sends `{"method":"ready","params":{"version":"1.4.0","protocol":1}}`.
+2. Skink sends `{"method":"ready","params":{"version":"1.4.1","protocol":1}}`.
 3. The host sends `resize`. Nothing is drawn before the first `resize`.
 
 ## Skink → host
