@@ -639,7 +639,7 @@ fn by_extension(ext: &str) -> Option<Lang> {
         #[cfg(feature = "c")]
         "c" | "h" => Lang::C,
         #[cfg(feature = "cpp")]
-        "cpp" | "cc" | "cxx" | "hpp" | "hh" | "hxx" | "ipp" => Lang::Cpp,
+        "cpp" | "cc" | "cxx" | "hpp" | "hh" | "hxx" | "ipp" | "inl" | "tpp" => Lang::Cpp,
         #[cfg(feature = "java")]
         "java" => Lang::Java,
         #[cfg(feature = "csharp")]

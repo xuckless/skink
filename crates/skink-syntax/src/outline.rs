@@ -27,7 +27,17 @@ pub struct Symbol {
 
 /// The word for a definition node and the node holding its name.
 pub(crate) fn definition<'t>(node: Node<'t>, text: &str) -> Option<(&'static str, Node<'t>)> {
+    let c_name = c_declared(node);
     let word = match node.kind() {
+        // C / C++ prototypes and method declarations (`int f(int);`).
+        "declaration" | "field_declaration" if c_name.is_some_and(|(_, f)| f) => "fn",
+        // `struct stat st;` and `class A;` use or announce a type: only
+        // the one with a body defines it.
+        "struct_specifier" | "class_specifier" | "enum_specifier" | "union_specifier"
+            if node.child_by_field_name("body").is_none() =>
+        {
+            return None;
+        }
         "function_item"
         | "function_declaration"
         | "function_definition"
@@ -39,7 +49,7 @@ pub(crate) fn definition<'t>(node: Node<'t>, text: &str) -> Option<(&'static str
         "impl_item" => "impl",
         "struct_item" | "struct_specifier" => "struct",
         "enum_item" | "enum_declaration" | "enum_specifier" => "enum",
-        "union_item" => "union",
+        "union_item" | "union_specifier" => "union",
         "trait_item" => "trait",
         "mod_item" | "module" | "namespace_definition" => "mod",
         "class_declaration" | "class_definition" | "class" | "class_specifier" => "class",
@@ -51,23 +61,40 @@ pub(crate) fn definition<'t>(node: Node<'t>, text: &str) -> Option<(&'static str
         _ => return None,
     };
     let field = |f: &str| node.child_by_field_name(f);
-    let name = field("name").or_else(|| field("type")).or_else(|| {
-        // Zig `test "name"`, Go `type X ...` (name inside a type_spec).
-        let mut cur = node.walk();
-        let c = node
-            .named_children(&mut cur)
-            .find(|c| matches!(c.kind(), "type_spec" | "string" | "identifier"))?;
-        Some(c.child_by_field_name("name").unwrap_or(c))
-    })?;
-    // A C function's name sits inside its declarator.
-    let name = match name.kind() {
-        "function_declarator" | "pointer_declarator" => {
-            name.child_by_field_name("declarator").unwrap_or(name)
-        }
-        _ => name,
-    };
+    let name = field("name")
+        .or_else(|| c_name.map(|(n, _)| n))
+        .or_else(|| field("type"))
+        .or_else(|| {
+            // Zig `test "name"`, Go `type X ...` (name inside a type_spec).
+            let mut cur = node.walk();
+            let c = node
+                .named_children(&mut cur)
+                .find(|c| matches!(c.kind(), "type_spec" | "string" | "identifier"))?;
+            Some(c.child_by_field_name("name").unwrap_or(c))
+        })?;
     text.get(name.byte_range())?;
     Some((word, name))
+}
+
+/// The name a C / C++ declarator declares (`f` in `*f(int)`, `A::m` in
+/// `A::m() const`, `operator==`) and whether it names a function: its
+/// innermost wrapper is a parameter list, so `(*fp)(int)` is a variable.
+fn c_declared(node: Node<'_>) -> Option<(Node<'_>, bool)> {
+    let mut n = node.child_by_field_name("declarator")?;
+    let mut function = false;
+    loop {
+        let inner = match n.kind() {
+            "reference_declarator" | "parenthesized_declarator" => {
+                n.named_child(u32::try_from(n.named_child_count()).ok()?.checked_sub(1)?)
+            }
+            _ => n.child_by_field_name("declarator"),
+        };
+        let Some(inner) = inner else {
+            return Some((n, function));
+        };
+        function = n.kind() == "function_declarator";
+        n = inner;
+    }
 }
 
 /// Every definition in `src`, in source order (parents before children).
@@ -148,5 +175,41 @@ mod tests {
         let o = outline(Lang::TypeScript, ts);
         let names: Vec<_> = o.iter().map(|s| (s.kind, s.name.as_str())).collect();
         assert_eq!(names, [("class", "K"), ("fn", "run"), ("interface", "I")]);
+    }
+
+    #[cfg(feature = "cpp")]
+    #[test]
+    fn c_and_cpp_names_come_from_declarators_not_return_types() {
+        let cpp = "class Shape;\nnamespace geo {\nclass Circle {\npublic:\n    explicit Circle(double r) : r_(r) {}\n    std::string name() const { return \"c\"; }\n    double area() const;\n    int (*hook)(int);\nprivate:\n    double r_;\n};\ntemplate <typename T>\nT twice(T v) { return v * 2; }\n}\ndouble geo::Circle::area() const { return 1; }\n";
+        let o = outline(Lang::Cpp, cpp);
+        let names: Vec<_> = o
+            .iter()
+            .map(|s| (s.kind, s.name.as_str(), s.depth))
+            .collect();
+        assert_eq!(
+            names,
+            [
+                ("mod", "geo", 0),
+                ("class", "Circle", 1),
+                ("fn", "Circle", 2),
+                ("fn", "name", 2),
+                ("fn", "area", 2),
+                ("fn", "twice", 1),
+                ("fn", "geo::Circle::area", 0),
+            ]
+        );
+        // `show` / `replace` take the template line with the function.
+        let twice = &o[5];
+        assert_eq!(
+            &cpp[twice.span.0..twice.span.1],
+            "template <typename T>\nT twice(T v) { return v * 2; }\n"
+        );
+        let c = "struct point { int x; };\nint *find(struct point *p);\nstatic int count(void) { struct stat st; return 0; }\n";
+        let o = outline(Lang::C, c);
+        let names: Vec<_> = o.iter().map(|s| (s.kind, s.name.as_str())).collect();
+        assert_eq!(
+            names,
+            [("struct", "point"), ("fn", "find"), ("fn", "count")]
+        );
     }
 }

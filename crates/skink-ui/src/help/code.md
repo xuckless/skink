@@ -1,6 +1,6 @@
 # Code intelligence
 
-Language servers start on first use, when installed: rust-analyzer, typescript-language-server, basedpyright or pyright, gopls, `dart language-server` and zls. Inside EveryAI they come from EveryAI.
+Language servers start on first use, when installed: rust-analyzer, typescript-language-server, basedpyright or pyright, gopls, `dart language-server`, clangd (C and C++) and zls. Inside EveryAI they come from EveryAI.
 
 | Key | Does |
 |---|---|
@@ -48,7 +48,7 @@ In settings.json:
 "lsp.python": false
 ```
 
-Names: rust, typescript (also javascript, ts, js), python, go, dart, zig, or a new one. Changes apply at the next start.
+Names: rust, typescript (also javascript, ts, js), python, go, dart, cpp (also c), zig, or a new one. Changes apply at the next start.
 
 ## Several servers for one language
 

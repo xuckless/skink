@@ -102,6 +102,7 @@ fn canonical_id(name: &str) -> String {
         "rs" => "rust".into(),
         "py" => "python".into(),
         "golang" => "go".into(),
+        "c" | "c++" | "cc" | "cxx" => "cpp".into(),
         other => other.into(),
     }
 }
@@ -273,7 +274,7 @@ fn lang(id: &str, exts: &[(&str, &str)], markers: &[&str], servers: Vec<ServerSp
     }
 }
 
-/// Skink's built-in language set: Rust, TS/JS, Python, Go, Dart, Zig.
+/// Skink's built-in language set: Rust, TS/JS, Python, Go, Dart, C/C++, Zig.
 pub fn default_languages() -> Vec<Language> {
     let mut rust = lang(
         "rust",
@@ -282,8 +283,31 @@ pub fn default_languages() -> Vec<Language> {
         vec![ServerSpec::new("rust-analyzer", &[])],
     );
     rust.workspace_marker = Some(("Cargo.toml".into(), "[workspace]".into()));
+    // One clangd for C and C++ (`.h` is C++, as in VS Code). Its own
+    // project files mark the root; else the outermost CMakeLists.txt with a
+    // `project(`, so a CMake subdirectory does not start (and index) its own.
+    let mut cpp = lang(
+        "cpp",
+        &[
+            ("c", "c"),
+            ("h", "cpp"),
+            ("cpp", "cpp"),
+            ("cc", "cpp"),
+            ("cxx", "cpp"),
+            ("hpp", "cpp"),
+            ("hh", "cpp"),
+            ("hxx", "cpp"),
+            ("ipp", "cpp"),
+            ("inl", "cpp"),
+            ("tpp", "cpp"),
+        ],
+        &[".clangd", "compile_commands.json", "compile_flags.txt"],
+        vec![ServerSpec::new("clangd", &[])],
+    );
+    cpp.workspace_marker = Some(("CMakeLists.txt".into(), "project(".into()));
     vec![
         rust,
+        cpp,
         lang(
             "typescript",
             &[
@@ -1041,6 +1065,7 @@ mod tests {
         );
         assert_eq!(cmd("go"), [("gopls".into(), vec![])]);
         assert_eq!(cmd("zig"), [("zls".into(), vec![])]);
+        assert_eq!(cmd("cpp"), [("clangd".into(), vec![])]);
         assert_eq!(
             cmd("dart"),
             [(

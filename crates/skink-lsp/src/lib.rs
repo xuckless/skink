@@ -9,7 +9,7 @@
 //!   no async runtime): framing, handshake, id -> response routing,
 //!   server->client requests, diagnostics/log events, shutdown.
 //! * [`ServerRegistry`] maps file extensions to servers (rust-analyzer,
-//!   typescript-language-server, basedpyright/pyright, gopls, zls), spawns
+//!   typescript-language-server, basedpyright/pyright, gopls, clangd, zls), spawns
 //!   them lazily per (language, project root) if installed, and shuts them
 //!   down on drop.
 //! * [`uri`] and [`pos`] hold the `file://` URI and UTF-16 column helpers.
